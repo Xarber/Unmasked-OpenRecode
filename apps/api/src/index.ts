@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 const c = config();
 if (
   c.NODE_ENV !== 'production' &&
+  c.AUTH_MODE !== 'xcenter' &&
   !['127.0.0.1', 'localhost', '::1'].includes(c.HOST) &&
   !c.SMTP_URL
 )
@@ -12,7 +13,7 @@ if (
 const db = await database(c.DATABASE_URL || undefined, c.DATA_DIR);
 await migrate(db);
 const { app, auth } = await createApp(db, c);
-if (c.NODE_ENV === 'development' && !c.SMTP_URL)
+if (c.NODE_ENV === 'development' && c.AUTH_MODE !== 'xcenter' && !c.SMTP_URL)
   app.get('/dev/mailbox', async (req) => {
     if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip)) return [];
     return {

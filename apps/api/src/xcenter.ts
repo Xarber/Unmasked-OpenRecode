@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { authService, UserRow } from './auth.js';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
+import { findXCenterAccount, provisionXCenterAccount } from './xcenter-accounts.js';
 import { registerXCenterData } from './xcenter-data.js';
 import { fail, hash, token, verifyPassword } from './security.js';
 
@@ -55,11 +56,28 @@ export async function registerXCenter(
   createOAuth: (options: ServerConfigOptions) => Promise<XCenterOAuth> = createXCenterOIDC,
 ) {
   const registration = xcenterRegistration(config);
-  if (!registration) return;
+  const passwordless = config.AUTH_MODE === 'xcenter';
+  if (!registration) {
+    if (passwordless) throw new Error('X-Center ID mode requires a configured registration');
+    return;
+  }
+  if (
+    passwordless &&
+    (
+      await db.query(
+        'SELECT 1 FROM users u WHERE NOT EXISTS(SELECT 1 FROM xcenter_identities i WHERE i.user_id=u.id AND i.issuer=$1) LIMIT 1',
+        [issuer],
+      )
+    ).length
+  ) {
+    throw new Error('Link existing Unmasked accounts before enabling X-Center ID-only sign-in');
+  }
   const oauth = await createOAuth({
     ...registration,
     file: false,
-    scopes: ['openid', 'profile', 'app_data', 'friends'],
+    scopes: passwordless
+      ? ['openid', 'profile', 'app_data', 'friends', 'email', 'age_range']
+      : ['openid', 'profile', 'app_data', 'friends'],
   });
   const storeGrant = registerXCenterData(app, db, auth, registration.clientId);
   const cookieOptions = {
@@ -76,7 +94,7 @@ export async function registerXCenter(
 
   app.get('/auth/xcenter/status', async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return { available: true };
+    return { available: true, passwordless };
   });
 
   app.post(
@@ -91,6 +109,7 @@ export async function registerXCenter(
         .parse(req.body);
       let sessionId: string | null = null;
       if (intent.mode === 'link') {
+        if (passwordless) fail(403, 'Unmasked uses X-Center ID sign-in');
         const session = await auth.requireSession(req);
         const [user] = await db.query<UserRow>('SELECT * FROM users WHERE id=$1', [
           session.user_id,
@@ -155,14 +174,14 @@ export async function registerXCenter(
       );
       return reply.redirect(result('link', link ? 'linked' : 'unavailable'));
     }
-    const [user] = await db.query<UserRow>(
-      'SELECT u.* FROM users u JOIN xcenter_identities i ON i.user_id=u.id WHERE i.issuer=$1 AND i.subject=$2 AND u.verified',
-      [issuer, identity.sub],
-    );
-    if (!user) return reply.redirect(result('signin', 'unlinked'));
     // The delegated grant is held in API memory only. Bound the product session to its expiry.
     const lifetime = Math.min(600, Math.floor(tokens.expires_in ?? 0));
-    if (!Number.isFinite(lifetime) || lifetime < 1) return reply.redirect(result(mode, 'failed'));
+    if (!tokens.access_token || !Number.isFinite(lifetime) || lifetime < 1)
+      return reply.redirect(result(mode, 'failed'));
+    const linked = await findXCenterAccount(db, identity.sub);
+    const user = linked ?? (passwordless ? await provisionXCenterAccount(db, identity) : undefined);
+    if (!user)
+      return reply.redirect(result('signin', passwordless ? 'profile-required' : 'unlinked'));
     const session = await auth.issue(user, 'X-Center ID · Web', reply, lifetime);
     storeGrant(session.sessionId, tokens.access_token, lifetime);
     return reply.redirect(result('signin', 'signed-in'));

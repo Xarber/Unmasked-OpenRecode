@@ -157,11 +157,13 @@ export function Provider({ children }: { children: React.ReactNode }) {
           setNotice('X-Center ID linked. You can now use it to sign in.');
         if (xcenterResult && !['signed-in', 'linked'].includes(xcenterResult)) {
           setNotice(
-            xcenterResult === 'unlinked'
-              ? 'Link X-Center ID in Settings before signing in.'
-              : xcenterResult === 'cancelled'
-                ? 'X-Center ID sign-in was cancelled.'
-                : 'X-Center ID could not complete this request. Try again.',
+            xcenterResult === 'profile-required'
+              ? 'To create an account, share your verified email and age range with Unmasked.'
+              : xcenterResult === 'unlinked'
+                ? 'Link X-Center ID in Settings before signing in.'
+                : xcenterResult === 'cancelled'
+                  ? 'X-Center ID sign-in was cancelled.'
+                  : 'X-Center ID could not complete this request. Try again.',
           );
         }
         if (!preview && (providerSignIn || !(await read('signedOut', false)))) {

@@ -77,3 +77,9 @@ Remote CI status is recorded below only after actual submission/observation. Loc
 - The public domain served preview revision `fddb821` and returned HTTP 503 for `/api/account/callback`. The appliance was reachable over SSH. No new deployment or application build was started.
 - Service storage preflight lacks the separate verified-app database key. Live browser callback, native authentication and physical FIDO2 remain pending. See [X-Center ID](../features/XCENTER_ID.md).
 - Follow-up on the X-Center appliance at `ac1341a`: a temporary, loopback-only Node 24 container installed the locked backend dependencies and ran the API entry point using the saved credentials. Missing-session callback handling, callback cookie path and live issuer sign-in initiation passed. The first probe's shell quoting failed after startup; the corrected probe passed and removed its temporary container, database and credential file. No public route changed.
+
+## Passwordless account provisioning · 2026-11-30
+
+- Local test suite passed 19 tests. The additional fixture test checked the removal of legacy credential routes in X-Center ID mode, rejection of unverified email, minor defaults, refusal to bind an existing email to an unrelated subject, account continuity after a contact email change, and refusal to start with unlinked accounts.
+- The live X-Center ID issuer accepted the registered callback and expanded scopes for verified email and age range. The complete authorization exchange and scope delivery remain unverified.
+- Live web still reports preview revision `fddb821`. Appliance SSH timed out on the tailnet and LAN routes. No release, build or production cutover was started.

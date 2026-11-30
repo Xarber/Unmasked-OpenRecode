@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { config } from './config.js';
 import { database } from './db.js';
-const c = config();
+const c = config({ requireIdentity: false });
 if (!c.DATABASE_URL)
   throw Error(
     'Standalone worker requires server PostgreSQL; embedded development database is owned by the API',

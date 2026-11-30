@@ -6,7 +6,7 @@ import React, { useState } from 'react';
 import { View, ScrollView, Text, Pressable, useWindowDimensions, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../provider';
-import { api, type AuthResult, API } from '../api';
+import { api, type AuthResult, API, socketOrigin } from '../api';
 import { Brand, Button, Field, Label, Card, Icon, useColors, accent } from '../ui';
 type Mode = 'login' | 'register' | 'verify' | 'forgot' | 'reset';
 export default function Auth() {
@@ -25,10 +25,10 @@ export default function Auth() {
     [message, setMessage] = useState('');
   const xcenter = useQuery({
     queryKey: ['xcenter-available'],
-    queryFn: () => api<{ available: boolean }>('/auth/xcenter/status'),
-    enabled: xcenterWebAvailable,
+    queryFn: () => api<{ available: boolean; passwordless: boolean }>('/auth/xcenter/status'),
     retry: false,
   });
+  const passwordless = xcenter.data?.passwordless === true;
   async function providerSignIn() {
     setBusy(true);
     setError('');
@@ -194,7 +194,7 @@ export default function Auth() {
               </Card>
             )}
             {app.notice !== '' && <Label>{app.notice}</Label>}
-            {mode === 'login' && xcenter.data?.available && (
+            {mode === 'login' && xcenterWebAvailable && xcenter.data?.available && (
               <Button
                 icon="key-outline"
                 title="Sign in with X-Center ID"
@@ -203,131 +203,142 @@ export default function Auth() {
               />
             )}
             {error !== '' && <Label style={{ color: '#C74359' }}>{error}</Label>}
-            {(mode === 'login' || mode === 'register' || mode === 'forgot') && (
-              <Field
-                label="Email address"
-                value={email}
-                onChangeText={setEmail}
-                autoCapitalize="none"
-                keyboardType="email-address"
-                textContentType="emailAddress"
-                placeholder="you@example.com"
-              />
-            )}
-            {mode === 'register' && (
-              <>
-                <Field
-                  label="Display name"
-                  value={name}
-                  onChangeText={setName}
-                  placeholder="What should we call you?"
-                />
-                <Field
-                  label="Username"
-                  value={handle}
-                  onChangeText={setHandle}
-                  autoCapitalize="none"
-                  placeholder="your_handle"
-                />
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: !minor }}
-                  onPress={() => setMinor(!minor)}
-                  style={{ flexDirection: 'row', gap: 10, alignItems: 'center', minHeight: 44 }}
-                >
-                  <Icon name={minor ? 'square-outline' : 'checkbox'} color={accent} />
-                  <Label>I am 18 or older</Label>
-                </Pressable>
-                <Label muted style={{ fontSize: 12 }}>
-                  Under 18? Keep this unchecked for restricted discovery and invitation-only
-                  connections.
-                </Label>
-              </>
-            )}
-            {(mode === 'login' || mode === 'register' || mode === 'reset') && (
-              <Field
-                label={mode === 'reset' ? 'New password' : 'Password'}
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry
-                textContentType={mode === 'login' ? 'password' : 'newPassword'}
-                placeholder="At least 12 characters"
-                onSubmitEditing={() => void submit()}
-              />
-            )}
-            {mode === 'verify' && (
-              <>
-                <Field
-                  label="Registration email"
-                  value={email}
-                  onChangeText={setEmail}
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                />
-                <Button
-                  title="Resend verification email"
-                  secondary
-                  onPress={() => {
-                    void api<{ message: string }>('/auth/resend', 'POST', { email })
-                      .then((r) => setMessage(r.message))
-                      .catch((e) => setError(e.message));
-                  }}
-                />
-              </>
-            )}
-            {(mode === 'verify' || mode === 'reset') && (
-              <Field
-                label="Email code"
-                value={code}
-                onChangeText={setCode}
-                autoCapitalize="none"
-                placeholder="Paste your verification code"
-              />
-            )}
-            <Button
-              title={
-                busy
-                  ? 'One moment…'
-                  : mode === 'login'
-                    ? 'Sign in'
-                    : mode === 'register'
-                      ? 'Create account'
-                      : mode === 'verify'
-                        ? 'Verify email'
-                        : mode === 'forgot'
-                          ? 'Send reset code'
-                          : 'Reset password'
-              }
-              disabled={busy}
-              onPress={() => void submit()}
-              icon="arrow-forward"
-            />
-            {mode === 'login' ? (
-              <View style={{ gap: 12 }}>
-                <Button
-                  title="New here? Create an account"
-                  secondary
-                  onPress={() => {
-                    setMode('register');
-                    setError('');
-                  }}
-                />
-                <Button title="Forgot password?" secondary onPress={() => setMode('forgot')} />
-                <Button
-                  title="Already have a verification code?"
-                  secondary
-                  onPress={() => setMode('verify')}
-                />
-              </View>
-            ) : (
+            {passwordless && !xcenterWebAvailable && (
               <Button
-                title="Back to sign in"
-                secondary
-                onPress={() => {
-                  setMode('login');
-                  setError('');
-                }}
+                icon="globe-outline"
+                title="Open Unmasked on the web"
+                onPress={() => void Linking.openURL(socketOrigin)}
               />
+            )}
+            {!passwordless && (
+              <>
+                {(mode === 'login' || mode === 'register' || mode === 'forgot') && (
+                  <Field
+                    label="Email address"
+                    value={email}
+                    onChangeText={setEmail}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                    textContentType="emailAddress"
+                    placeholder="you@example.com"
+                  />
+                )}
+                {mode === 'register' && (
+                  <>
+                    <Field
+                      label="Display name"
+                      value={name}
+                      onChangeText={setName}
+                      placeholder="What should we call you?"
+                    />
+                    <Field
+                      label="Username"
+                      value={handle}
+                      onChangeText={setHandle}
+                      autoCapitalize="none"
+                      placeholder="your_handle"
+                    />
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: !minor }}
+                      onPress={() => setMinor(!minor)}
+                      style={{ flexDirection: 'row', gap: 10, alignItems: 'center', minHeight: 44 }}
+                    >
+                      <Icon name={minor ? 'square-outline' : 'checkbox'} color={accent} />
+                      <Label>I am 18 or older</Label>
+                    </Pressable>
+                    <Label muted style={{ fontSize: 12 }}>
+                      Under 18? Keep this unchecked for restricted discovery and invitation-only
+                      connections.
+                    </Label>
+                  </>
+                )}
+                {(mode === 'login' || mode === 'register' || mode === 'reset') && (
+                  <Field
+                    label={mode === 'reset' ? 'New password' : 'Password'}
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry
+                    textContentType={mode === 'login' ? 'password' : 'newPassword'}
+                    placeholder="At least 12 characters"
+                    onSubmitEditing={() => void submit()}
+                  />
+                )}
+                {mode === 'verify' && (
+                  <>
+                    <Field
+                      label="Registration email"
+                      value={email}
+                      onChangeText={setEmail}
+                      autoCapitalize="none"
+                      keyboardType="email-address"
+                    />
+                    <Button
+                      title="Resend verification email"
+                      secondary
+                      onPress={() => {
+                        void api<{ message: string }>('/auth/resend', 'POST', { email })
+                          .then((r) => setMessage(r.message))
+                          .catch((e) => setError(e.message));
+                      }}
+                    />
+                  </>
+                )}
+                {(mode === 'verify' || mode === 'reset') && (
+                  <Field
+                    label="Email code"
+                    value={code}
+                    onChangeText={setCode}
+                    autoCapitalize="none"
+                    placeholder="Paste your verification code"
+                  />
+                )}
+                <Button
+                  title={
+                    busy
+                      ? 'One moment…'
+                      : mode === 'login'
+                        ? 'Sign in'
+                        : mode === 'register'
+                          ? 'Create account'
+                          : mode === 'verify'
+                            ? 'Verify email'
+                            : mode === 'forgot'
+                              ? 'Send reset code'
+                              : 'Reset password'
+                  }
+                  disabled={busy}
+                  onPress={() => void submit()}
+                  icon="arrow-forward"
+                />
+                {mode === 'login' ? (
+                  <View style={{ gap: 12 }}>
+                    <Button
+                      title="New here? Create an account"
+                      secondary
+                      onPress={() => {
+                        setMode('register');
+                        setError('');
+                      }}
+                    />
+                    <Button title="Forgot password?" secondary onPress={() => setMode('forgot')} />
+                    <Button
+                      title="Already have a verification code?"
+                      secondary
+                      onPress={() => setMode('verify')}
+                    />
+                  </View>
+                ) : (
+                  <Button
+                    title="Back to sign in"
+                    secondary
+                    onPress={() => {
+                      setMode('login');
+                      setError('');
+                    }}
+                  />
+                )}
+              </>
             )}
             {__DEV__ && developerTools && (
               <Pressable onPress={() => void Linking.openURL(`${API}/dev/mailbox`)}>

@@ -96,7 +96,7 @@ export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
     });
     return { accessToken: access, refreshToken: refresh, profile: profile(user), sessionId: id };
   }
-  async function registerRoutes(app: FastifyInstance) {
+  async function registerLegacyRoutes(app: FastifyInstance) {
     app.post(
       '/auth/register',
       { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } },
@@ -145,41 +145,6 @@ export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
         return issue(u!, b.device, reply);
       },
     );
-    app.post('/auth/refresh', async (req, reply) => {
-      const b = z.object({ refreshToken: z.string().max(100).optional() }).parse(req.body ?? {});
-      const raw = req.cookies.refresh ?? b.refreshToken;
-      if (!raw) fail(401, 'Please sign in');
-      const access = token(),
-        refresh = token();
-      const s = await db.transaction(async (tx) => {
-        const [row] = await tx.query<Session & { expires_at: Date }>(
-          "UPDATE sessions SET access_hash=$1,refresh_hash=$2,access_until=now()+interval '15 minutes' WHERE refresh_hash=$3 AND expires_at>now() RETURNING *",
-          [hash(access), hash(refresh), hash(raw!)],
-        );
-        if (!row) fail(401, 'Refresh session expired or already used');
-        await tx.query(
-          "INSERT INTO access_tokens(token_hash,session_id,expires_at) VALUES($1,$2,now()+interval '15 minutes')",
-          [hash(access), row!.id],
-        );
-        return row!;
-      });
-      reply.setCookie('refresh', refresh, {
-        httpOnly: true,
-        secure: c.NODE_ENV === 'production',
-        sameSite: 'strict',
-        path: '/auth',
-        maxAge: Math.max(0, Math.floor((new Date(s.expires_at).getTime() - Date.now()) / 1000)),
-      });
-      const [u] = await db.query<UserRow>('SELECT * FROM users WHERE id=$1', [s.user_id]);
-      return { accessToken: access, refreshToken: refresh, profile: profile(u!), sessionId: s.id };
-    });
-    app.post('/auth/logout', async (req, reply) => {
-      const s = await requireSession(req);
-      await db.query('DELETE FROM sessions WHERE id=$1', [s.id]);
-      revoke(s.id);
-      reply.clearCookie('refresh', { path: '/auth' });
-      return { ok: true };
-    });
     app.post(
       '/auth/resend',
       { config: { rateLimit: { max: 5, timeWindow: '1 hour' } } },
@@ -221,6 +186,44 @@ export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
       });
       ids.forEach((s) => revoke(s.id));
       return { message: 'Password reset. Sign in again on your devices.' };
+    });
+  }
+  async function registerRoutes(app: FastifyInstance) {
+    if (c.AUTH_MODE !== 'xcenter') await registerLegacyRoutes(app);
+    app.post('/auth/refresh', async (req, reply) => {
+      const b = z.object({ refreshToken: z.string().max(100).optional() }).parse(req.body ?? {});
+      const raw = req.cookies.refresh ?? b.refreshToken;
+      if (!raw) fail(401, 'Please sign in');
+      const access = token(),
+        refresh = token();
+      const s = await db.transaction(async (tx) => {
+        const [row] = await tx.query<Session & { expires_at: Date }>(
+          "UPDATE sessions SET access_hash=$1,refresh_hash=$2,access_until=now()+interval '15 minutes' WHERE refresh_hash=$3 AND expires_at>now() RETURNING *",
+          [hash(access), hash(refresh), hash(raw!)],
+        );
+        if (!row) fail(401, 'Refresh session expired or already used');
+        await tx.query(
+          "INSERT INTO access_tokens(token_hash,session_id,expires_at) VALUES($1,$2,now()+interval '15 minutes')",
+          [hash(access), row!.id],
+        );
+        return row!;
+      });
+      reply.setCookie('refresh', refresh, {
+        httpOnly: true,
+        secure: c.NODE_ENV === 'production',
+        sameSite: 'strict',
+        path: '/auth',
+        maxAge: Math.max(0, Math.floor((new Date(s.expires_at).getTime() - Date.now()) / 1000)),
+      });
+      const [u] = await db.query<UserRow>('SELECT * FROM users WHERE id=$1', [s.user_id]);
+      return { accessToken: access, refreshToken: refresh, profile: profile(u!), sessionId: s.id };
+    });
+    app.post('/auth/logout', async (req, reply) => {
+      const s = await requireSession(req);
+      await db.query('DELETE FROM sessions WHERE id=$1', [s.id]);
+      revoke(s.id);
+      reply.clearCookie('refresh', { path: '/auth' });
+      return { ok: true };
     });
     app.get('/sessions', async (req) => {
       const s = await requireSession(req);

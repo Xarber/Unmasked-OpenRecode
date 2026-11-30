@@ -167,3 +167,98 @@ test('registered callback binds the browser, links an existing account, and cons
     await db.close();
   }
 });
+
+test('passwordless mode provisions by verified subject and preserves existing account ownership', async () => {
+  const db = await database();
+  await migrate(db);
+  const passwordless: Config = { ...config, AUTH_MODE: 'xcenter' };
+  const synthetic = {
+    sub: 'new-subject',
+    email: 'new@example.invalid',
+    email_verified: true,
+    age_range: 'teen' as const,
+  };
+  const oauth: NonNullable<Parameters<typeof createApp>[2]> = async (options) => {
+    assert.ok(options.scopes?.includes('age_range') && options.scopes.includes('email'));
+    return {
+      async begin() {
+        const state = randomUUID();
+        const url = new URL('https://id.xcenter.it/auth');
+        url.searchParams.set('state', state);
+        return {
+          url,
+          transaction: {
+            state,
+            nonce: 'fixture',
+            verifier: 'fixture',
+            expiresAt: Date.now() + 60_000,
+          },
+        };
+      },
+      async complete() {
+        return {
+          tokens: { access_token: 'fixture', expires_in: 60, token_type: 'Bearer' },
+          identity: { ...synthetic },
+        };
+      },
+    };
+  };
+  const { app } = await createApp(db, passwordless, oauth);
+  try {
+    assert.equal((await app.inject({ url: '/auth/xcenter/status' })).json().passwordless, true);
+    for (const action of ['login', 'register', 'verify', 'resend', 'forgot', 'reset']) {
+      assert.equal(
+        (await app.inject({ method: 'POST', url: '/auth/' + action, payload: {} })).statusCode,
+        404,
+      );
+    }
+    async function signIn() {
+      const started = await app.inject({
+        method: 'POST',
+        url: '/auth/xcenter/start',
+        payload: { mode: 'signin' },
+      });
+      assert.equal(started.statusCode, 200);
+      const state = new URL(started.json().authorizationUrl).searchParams.get('state');
+      const browser = started.cookies.find((cookie) => cookie.name === 'xcenter_login');
+      assert.ok(browser);
+      return app.inject({
+        url: '/account/callback?code=fixture&state=' + state,
+        cookies: { xcenter_login: browser.value },
+      });
+    }
+    synthetic.email_verified = false;
+    assert.match(String((await signIn()).headers.location), /profile-required$/);
+    assert.deepEqual(await db.query('SELECT id FROM users'), []);
+
+    synthetic.email_verified = true;
+    const first = await signIn();
+    assert.match(String(first.headers.location), /signed-in$/);
+    const [saved] = await db.query<{
+      id: string;
+      age_band: string;
+      discoverable: boolean;
+      password_hash: string;
+    }>('SELECT id,age_band,discoverable,password_hash FROM users');
+    assert.ok(saved);
+    assert.equal(saved.age_band, 'minor');
+    assert.equal(saved.discoverable, false);
+    assert.equal(saved.password_hash, '');
+
+    synthetic.sub = 'unrelated-subject';
+    assert.match(String((await signIn()).headers.location), /profile-required$/);
+    synthetic.sub = 'new-subject';
+    synthetic.email = 'changed@example.invalid';
+    assert.match(String((await signIn()).headers.location), /signed-in$/);
+    assert.deepEqual(await db.query('SELECT id FROM users'), [{ id: saved.id }]);
+
+    await db.query(
+      "INSERT INTO users(id,email,username,display_name,password_hash,age_band) VALUES($1,'existing@example.invalid','existing','Existing','hash','adult')",
+      [randomUUID()],
+    );
+    await assert.rejects(createApp(db, passwordless, oauth), /Link existing Unmasked accounts/);
+  } finally {
+    await app.close();
+    await db.close();
+  }
+});

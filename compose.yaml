@@ -22,7 +22,8 @@ services:
       HOST: 0.0.0.0
       DATABASE_URL: postgresql://unmasked:${POSTGRES_PASSWORD}@postgres:5432/unmasked
       WEB_ORIGIN: ${WEB_ORIGIN:?Set HTTPS WEB_ORIGIN}
-      SMTP_URL: ${SMTP_URL:?Set SMTP_URL}
+      SMTP_URL: ${SMTP_URL:-}
+      AUTH_MODE: ${AUTH_MODE:-legacy}
       XCENTER_CLIENT_ID: ${XCENTER_CLIENT_ID:-}
       XCENTER_CLIENT_SECRET: ${XCENTER_CLIENT_SECRET:-}
       XCENTER_REDIRECT_URI: ${XCENTER_REDIRECT_URI:-}
@@ -54,7 +55,8 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgresql://unmasked:${POSTGRES_PASSWORD}@postgres:5432/unmasked
       WEB_ORIGIN: ${WEB_ORIGIN}
-      SMTP_URL: ${SMTP_URL}
+      AUTH_MODE: ${AUTH_MODE:-legacy}
+      SMTP_URL: ${SMTP_URL:-}
     depends_on:
       api: { condition: service_healthy }
     mem_limit: 256m
