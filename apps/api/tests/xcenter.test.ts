@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { database, migrate } from '../src/db.js';
-import { passwordHash } from '../src/security.js';
+import { hash, passwordHash } from '../src/security.js';
 import type { Config } from '../src/config.js';
 
 const origin = 'https://unmasked.example';
@@ -251,6 +251,42 @@ test('passwordless mode provisions by verified subject and preserves existing ac
     synthetic.email = 'changed@example.invalid';
     assert.match(String((await signIn()).headers.location), /signed-in$/);
     assert.deepEqual(await db.query('SELECT id FROM users'), [{ id: saved.id }]);
+    const verifier = 'a'.repeat(43);
+    const nativeStart = await app.inject({
+      method: 'POST',
+      url: '/auth/xcenter/native/start',
+      payload: { challenge: hash(verifier) },
+    });
+    assert.equal(nativeStart.statusCode, 200);
+    const { id, url } = nativeStart.json();
+    const redemption = (proof: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/auth/xcenter/native/redeem',
+        payload: { id, verifier: proof },
+      });
+    assert.equal((await redemption(verifier)).statusCode, 202);
+    assert.equal((await redemption('b'.repeat(43))).statusCode, 404);
+    const openPath = new URL(url).pathname.replace(/^\/api/, '');
+    const launched = await app.inject({ url: openPath });
+    assert.equal(launched.statusCode, 302);
+    assert.equal((await app.inject({ url: openPath })).statusCode, 404);
+    const browserCookie = launched.cookies.find((cookie) => cookie.name === 'xcenter_login');
+    assert.ok(browserCookie);
+    const state = new URL(String(launched.headers.location)).searchParams.get('state');
+    const approved = await app.inject({
+      url: '/account/callback?code=fixture&state=' + state,
+      cookies: { xcenter_login: browserCookie.value },
+    });
+    assert.equal(approved.statusCode, 200);
+    assert.equal(
+      approved.cookies.some((cookie) => cookie.name === 'refresh'),
+      false,
+    );
+    const results = await Promise.all([redemption(verifier), redemption(verifier)]);
+    assert.deepEqual(results.map((res) => res.statusCode).sort(), [200, 404]);
+    assert.equal(results.find((res) => res.statusCode === 200)?.json().profile.id, saved.id);
+    assert.equal((await redemption(verifier)).statusCode, 404);
 
     await db.query(
       "INSERT INTO users(id,email,username,display_name,password_hash,age_band) VALUES($1,'existing@example.invalid','existing','Existing','hash','adult')",

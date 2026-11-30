@@ -5,12 +5,13 @@ import {
   type LoginTransaction,
   type ServerConfigOptions,
 } from '@xcenter-id/server';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { authService, UserRow } from './auth.js';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { findXCenterAccount, provisionXCenterAccount } from './xcenter-accounts.js';
+import { nativeOpenPath, registerXCenterNative } from './xcenter-native.js';
 import { registerXCenterData } from './xcenter-data.js';
 import { fail, hash, token, verifyPassword } from './security.js';
 
@@ -80,6 +81,7 @@ export async function registerXCenter(
       : ['openid', 'profile', 'app_data', 'friends'],
   });
   const storeGrant = registerXCenterData(app, db, auth, registration.clientId);
+  const approveNative = registerXCenterNative(app, db, config.WEB_ORIGIN, auth, storeGrant);
   const cookieOptions = {
     httpOnly: true,
     secure: true,
@@ -91,6 +93,38 @@ export async function registerXCenter(
     page.searchParams.set('xcenter', status);
     return page.href;
   };
+
+  async function begin(reply: FastifyReply, sessionId: string | null, nativeId: string | null) {
+    const { url, transaction } = await oauth.begin();
+    const browser = token();
+    await db.transaction(async (tx) => {
+      await tx.query('DELETE FROM xcenter_login_attempts WHERE expires_at<=now()');
+      await tx.query(
+        'INSERT INTO xcenter_login_attempts(state_hash,browser_hash,transaction,link_session,expires_at,native_handoff) VALUES($1,$2,$3,$4,to_timestamp($5),$6)',
+        [
+          hash(transaction.state),
+          hash(browser),
+          JSON.stringify(transaction),
+          sessionId,
+          transaction.expiresAt / 1000,
+          nativeId,
+        ],
+      );
+    });
+    reply.setCookie(browserCookie, browser, { ...cookieOptions, maxAge: attemptLifetime });
+    return url.href;
+  }
+
+  app.get(nativeOpenPath + '/:id', async (req, reply) => {
+    reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
+    const { id } = z.object({ id: z.uuid() }).parse(req.params);
+    const [attempt] = await db.query(
+      'UPDATE xcenter_native_handoffs SET opened=true WHERE id=$1 AND NOT opened AND expires_at>now() RETURNING id',
+      [id],
+    );
+    if (!attempt) return fail(404, 'Sign-in attempt expired');
+    return reply.redirect(await begin(reply, null, id));
+  });
 
   app.get('/auth/xcenter/status', async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
@@ -119,24 +153,9 @@ export async function registerXCenter(
         }
         sessionId = session.id;
       }
-      const { url, transaction } = await oauth.begin();
-      const browser = token();
-      await db.transaction(async (tx) => {
-        await tx.query('DELETE FROM xcenter_login_attempts WHERE expires_at<=now()');
-        await tx.query(
-          'INSERT INTO xcenter_login_attempts(state_hash,browser_hash,transaction,link_session,expires_at) VALUES($1,$2,$3,$4,to_timestamp($5))',
-          [
-            hash(transaction.state),
-            hash(browser),
-            JSON.stringify(transaction),
-            sessionId,
-            transaction.expiresAt / 1000,
-          ],
-        );
-      });
-      reply.setCookie(browserCookie, browser, { ...cookieOptions, maxAge: attemptLifetime });
+      const url = await begin(reply, sessionId, null);
       reply.header('Cache-Control', 'no-store');
-      return { authorizationUrl: url.href };
+      return { authorizationUrl: url };
     },
   );
 
@@ -148,8 +167,9 @@ export async function registerXCenter(
     const [attempt] = await db.query<{
       transaction: LoginTransaction;
       link_session: string | null;
+      native_handoff: string | null;
     }>(
-      'DELETE FROM xcenter_login_attempts WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>now() RETURNING transaction,link_session',
+      'DELETE FROM xcenter_login_attempts WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>now() RETURNING transaction,link_session,native_handoff',
       [hash(query.data.state), hash(browser)],
     );
     if (!attempt) return reply.redirect(result('signin', 'expired'));
@@ -182,6 +202,12 @@ export async function registerXCenter(
     const user = linked ?? (passwordless ? await provisionXCenterAccount(db, identity) : undefined);
     if (!user)
       return reply.redirect(result('signin', passwordless ? 'profile-required' : 'unlinked'));
+    if (attempt.native_handoff) {
+      approveNative(attempt.native_handoff, user, tokens.access_token, lifetime);
+      return reply
+        .type('text/plain; charset=utf-8')
+        .send('Signed in to Unmasked. You can return to the app.');
+    }
     const session = await auth.issue(user, 'X-Center ID · Web', reply, lifetime);
     storeGrant(session.sessionId, tokens.access_token, lifetime);
     return reply.redirect(result('signin', 'signed-in'));
