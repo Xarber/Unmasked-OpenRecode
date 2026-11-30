@@ -28,3 +28,9 @@ Checkpoint verification: Node 24 locked dependency install, TypeScript, ESLint, 
 UADS §0 paused new work with 6% remaining in the five-hour window (reset at 18:16 CET on 2026-11-27). Weekly usage remaining was 43% (reset at 12:07 CET on 2026-12-03). Changes at `ac1341a` are on `testing`. The isolated X-Center runtime passed the callback guard and live authorization initiation. The public route still serves preview HTTP 503.
 
 After rechecking both usage windows, stage the normal web/API combination with an isolated account and validate the authenticated provider callback and scoped data actions. The production stack still requires the previously deferred SMTP setup or a verified passwordless provisioning and recovery path. Service-data migration requires the separate verified-app database key and a storage design that preserves the current transactional guarantees.
+
+## Usage checkpoint · 2026-11-30
+
+UADS §0 pauses new work at 8% remaining in the five-hour window, resetting at 22:30 CET on November 30. The weekly window had 28% remaining, with a December 3 reset within 72 hours. Passwordless provisioning (`e3daf22`) and native backend pickup (`9e99ad5`) passed source and fixture checks and were pushed to `testing`. The live issuer accepted the callback and the expanded scopes. Public HTTPS still serves the preview, and both appliance SSH routes timed out.
+
+Next runnable action after rechecking usage: connect Expo to the native browser launch and proof-bound redemption, using the supported iOS authentication session and Android system browser. Then recheck X-Center SSH and stage the web/API on PostgreSQL for a real account and security-key sign-in. Keep provider credentials in protected storage. The managed service database still requires its separate verified-app key and a transaction-preserving migration design.
