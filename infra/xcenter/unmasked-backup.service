@@ -1,0 +1,10 @@
+[Unit]
+Description=Take an Unmasked PostgreSQL snapshot
+Requires=xcenter-appliance-storage.target docker.service
+After=xcenter-appliance-storage.target docker.service
+RequiresMountsFor=/srv/xcenter/data
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/unmasked-backup
+TimeoutStartSec=15min

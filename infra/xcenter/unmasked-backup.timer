@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up Unmasked PostgreSQL daily
+
+[Timer]
+OnCalendar=*-*-* 02:40:00 UTC
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

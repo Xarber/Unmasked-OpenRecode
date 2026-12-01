@@ -31,3 +31,11 @@ Keep `POSTGRES_PASSWORD` and provider credentials in a restricted appliance envi
 ## Public web preview
 
 When SMTP is unavailable, export using `EXPO_PUBLIC_WEB_PREVIEW=1 EXPO_PUBLIC_DISTRIBUTION=xcenter EXPO_PUBLIC_API_URL=/api`. The separate public-preview virtual host serves the export and explicitly rejects account/WebSocket requests. Use a versioned directory and switch the `public-current` symlink to roll back. The existing private preview remains separate.
+
+## PostgreSQL backup and recovery
+
+The appliance installs `unmasked-backup.service` and `unmasked-backup.timer` from `infra/xcenter/`, with `unmasked-backup.sh` installed as `/usr/local/sbin/unmasked-backup`. The timer runs daily at 02:40 UTC with up to five minutes of jitter. The service writes a private PostgreSQL custom archive under `/srv/xcenter/data/unmasked/backups`, checks its archive catalog and retains roughly two weeks of scheduled copies. The initial and pre-deployment snapshots are outside scheduled retention. Check the timer and service journal for missed or failed runs.
+
+On December 1, an initial scheduled dump successfully restored into an isolated PostgreSQL container with migration 5. The shared runtime disk remains a single failure domain for these local copies. Encrypted off-disk copies and independent recovery of the session encryption key are still required. The initial operational recovery targets are a 24-hour RPO and a two-hour RTO, pending off-disk safeguards and a timed recovery drill.
+
+Release `34dc403` retains the previous static target and rollback API/worker images tagged `rollback-ef747f8`. Before deliberately reverting to a release that lacks renewal enforcement, cap renewable sessions at their current issuer access expiry so that the older service cannot extend their access. The additive migration can remain in place.

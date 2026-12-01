@@ -47,4 +47,6 @@ UADS §0 five-hour checkpoint: 9% remaining, reset December 2 at 02:54 CET. Week
 
 | Order / ID | Priority | Request | Status | Evidence or next action |
 | --- | --- | --- | --- | --- |
-| 11 / UM-11 | High | Request the issuer’s Stay signed in permission for web and native. | Implemented | Opt-in scope, encrypted grants and rotation tests complete. Next gate is the minimal web/API build and controlled update. Complete live consent and native device verification when a test user can authenticate. |
+| 11 / UM-11 | High | Request the issuer’s Stay signed in permission for web and native. | Implemented | Deployed at `34dc403`. The two live authorization paths request `offline_access` and the issuer accepts the request. Encrypted rotation, rejection and restart behaviour passed on fixtures. Complete live consent and native device verification with an authenticated test account. |
+
+The production backup timer is enabled, and its initial dump restored successfully in a temporary PostgreSQL container. Move encrypted backups to a failure-isolated destination and document independent key recovery before wider rollout.
