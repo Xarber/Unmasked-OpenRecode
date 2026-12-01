@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useQuery } from '@tanstack/react-query';
+import { signInWithXCenterNative, xcenterNativeAvailable } from '../xcenterNative';
 import { startXCenterLogin, xcenterWebAvailable } from '../xcenterLogin';
 import { developerTools } from '../distribution';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, ScrollView, Text, Pressable, useWindowDimensions, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../provider';
@@ -29,11 +30,25 @@ export default function Auth() {
     retry: false,
   });
   const passwordless = xcenter.data?.passwordless === true;
+  const nativeSignIn = useRef<AbortController | null>(null);
+  useEffect(() => () => nativeSignIn.current?.abort(), []);
   async function providerSignIn() {
     setBusy(true);
     setError('');
     try {
-      await startXCenterLogin({ mode: 'signin' });
+      if (xcenterWebAvailable) {
+        await startXCenterLogin({ mode: 'signin' });
+      } else {
+        const attempt = new AbortController();
+        nativeSignIn.current = attempt;
+        try {
+          const result = await signInWithXCenterNative(attempt.signal);
+          if (result && !attempt.signal.aborted) await app.signIn(result);
+        } finally {
+          nativeSignIn.current = null;
+          setBusy(false);
+        }
+      }
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -194,16 +209,25 @@ export default function Auth() {
               </Card>
             )}
             {app.notice !== '' && <Label>{app.notice}</Label>}
-            {mode === 'login' && xcenterWebAvailable && xcenter.data?.available && (
+            {mode === 'login' &&
+              (xcenterWebAvailable || xcenterNativeAvailable) &&
+              xcenter.data?.available && (
+                <Button
+                  icon="key-outline"
+                  title="Sign in with X-Center ID"
+                  disabled={busy}
+                  onPress={() => void providerSignIn()}
+                />
+              )}
+            {busy && xcenterNativeAvailable && nativeSignIn.current && (
               <Button
-                icon="key-outline"
-                title="Sign in with X-Center ID"
-                disabled={busy}
-                onPress={() => void providerSignIn()}
+                secondary
+                title="Cancel X-Center ID sign-in"
+                onPress={() => nativeSignIn.current?.abort()}
               />
             )}
             {error !== '' && <Label style={{ color: '#C74359' }}>{error}</Label>}
-            {passwordless && !xcenterWebAvailable && (
+            {passwordless && !xcenterWebAvailable && !xcenterNativeAvailable && (
               <Button
                 icon="globe-outline"
                 title="Open Unmasked on the web"

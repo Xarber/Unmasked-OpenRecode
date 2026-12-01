@@ -7,7 +7,6 @@ import type { Person, ConnectionRequest } from '@unmasked/contracts';
 import { api } from '../src/api';
 import { useApp } from '../src/provider';
 import { Shell, Card, Field, Button, Label, Avatar, Empty, Loading } from '../src/ui';
-import { xcenterWebAvailable } from '../src/xcenterLogin';
 import { exportText } from '../src/export';
 export default function Connections() {
   const app = useApp(),
@@ -24,7 +23,7 @@ export default function Connections() {
   const account = useQuery({
     queryKey: ['xcenter-account', app.user?.id],
     queryFn: () => api<{ signedInWithXCenter: boolean }>('/xcenter/account'),
-    enabled: xcenterWebAvailable,
+
     retry: false,
   });
   const q = useQuery({

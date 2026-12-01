@@ -18,7 +18,7 @@ export function XCenterSettings() {
   const account = useQuery({
     queryKey: ['xcenter-account', app.user?.id],
     queryFn: () => api<{ linked: boolean; signedInWithXCenter: boolean }>('/xcenter/account'),
-    enabled: xcenterWebAvailable,
+
     retry: false,
   });
   if (!account.data) return null;
@@ -36,7 +36,8 @@ export function XCenterSettings() {
   return (
     <Card>
       <SectionHeading title="X-Center ID" icon="key-outline" />
-      {!linked &&
+      {xcenterWebAvailable &&
+        !linked &&
         (linking ? (
           <>
             <Field
@@ -68,7 +69,7 @@ export function XCenterSettings() {
         ) : (
           <Button title="Link X-Center ID" icon="link-outline" onPress={() => setLinking(true)} />
         ))}
-      {linked && !signedInWithXCenter && (
+      {xcenterWebAvailable && linked && !signedInWithXCenter && (
         <Button
           title="Sign in with X-Center ID"
           icon="key-outline"

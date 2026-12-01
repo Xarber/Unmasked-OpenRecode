@@ -192,7 +192,7 @@ export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
     if (c.AUTH_MODE !== 'xcenter') await registerLegacyRoutes(app);
     app.post('/auth/refresh', async (req, reply) => {
       const b = z.object({ refreshToken: z.string().max(100).optional() }).parse(req.body ?? {});
-      const raw = req.cookies.refresh ?? b.refreshToken;
+      const raw = b.refreshToken ?? req.cookies.refresh;
       if (!raw) fail(401, 'Please sign in');
       const access = token(),
         refresh = token();
@@ -216,7 +216,12 @@ export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
         maxAge: Math.max(0, Math.floor((new Date(s.expires_at).getTime() - Date.now()) / 1000)),
       });
       const [u] = await db.query<UserRow>('SELECT * FROM users WHERE id=$1', [s.user_id]);
-      return { accessToken: access, refreshToken: refresh, profile: profile(u!), sessionId: s.id };
+      return {
+        accessToken: access,
+        ...(req.cookies.refresh && !b.refreshToken ? {} : { refreshToken: refresh }),
+        profile: profile(u!),
+        sessionId: s.id,
+      };
     });
     app.post('/auth/logout', async (req, reply) => {
       const s = await requireSession(req);

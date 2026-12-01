@@ -34,3 +34,7 @@ After rechecking both usage windows, stage the normal web/API combination with a
 UADS §0 pauses new work at 8% remaining in the five-hour window, resetting at 22:30 CET on November 30. The weekly window had 28% remaining, with a December 3 reset within 72 hours. Passwordless provisioning (`e3daf22`) and native backend pickup (`9e99ad5`) passed source and fixture checks and were pushed to `testing`. The live issuer accepted the callback and the expanded scopes. Public HTTPS still serves the preview, and both appliance SSH routes timed out.
 
 Next runnable action after rechecking usage: connect Expo to the native browser launch and proof-bound redemption, using the supported iOS authentication session and Android system browser. Then recheck X-Center SSH and stage the web/API on PostgreSQL for a real account and security-key sign-in. Keep provider credentials in protected storage. The managed service database still requires its separate verified-app key and a transaction-preserving migration design.
+
+## Deployment batch · 2026-12-01
+
+The requested deployment and accounts API check take priority. SSH recovered and the public preview returned HTTP 503 for all account routes. Native browser pickup and the production proxy, persistence and artifact plan are part of this batch. The smallest required build is the web production export plus the dedicated API container against the committed candidate. Physical-device checks, service-data migration requiring the separate grant, and unrelated release-channel work remain independent of this web cutover.

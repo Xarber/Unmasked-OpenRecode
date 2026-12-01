@@ -1,11 +1,11 @@
-FROM node:24-bookworm-slim
+FROM node:24-alpine
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/mobile/package.json apps/mobile/package.json
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY vendor/xcenter-id vendor/xcenter-id
-RUN npm ci --ignore-scripts
+RUN npm ci --workspace @unmasked/api --workspace @unmasked/contracts --include-workspace-root --ignore-scripts --no-audit --no-fund
 COPY apps/api apps/api
 COPY packages/contracts packages/contracts
 COPY tsconfig.base.json .

@@ -1,4 +1,7 @@
 services:
+  postgres:
+    volumes: !override
+      - /srv/xcenter/data/unmasked/postgres:/var/lib/postgresql/data
   api:
     ports: !override ['127.0.0.1:18551:3001']
     environment:
