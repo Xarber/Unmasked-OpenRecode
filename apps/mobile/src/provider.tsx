@@ -215,7 +215,7 @@ export function Provider({ children }: { children: React.ReactNode }) {
     const timer = setInterval(() => {
       void flush();
       if (!s.connected)
-        void refresh()
+        void refresh(true)
           .then(() => {
             s.auth = { token: accessToken() };
             s.connect();

@@ -4,6 +4,7 @@ import {
   issuer,
   type LoginTransaction,
   type ServerConfigOptions,
+  type Tokens,
 } from '@xcenter-id/server';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -13,6 +14,7 @@ import type { Db } from './db.js';
 import { findXCenterAccount, provisionXCenterAccount } from './xcenter-accounts.js';
 import { nativeOpenPath, registerXCenterNative } from './xcenter-native.js';
 import { registerXCenterData } from './xcenter-data.js';
+import { issuerIdleSeconds, xcenterRenewal } from './xcenter-renewal.js';
 import { fail, hash, token, verifyPassword } from './security.js';
 
 const callbackPath = '/account/callback';
@@ -21,7 +23,8 @@ const attemptLifetime = 600;
 export type XCenterOAuth = Pick<
   Awaited<ReturnType<typeof createXCenterOIDC>>,
   'begin' | 'complete'
->;
+> &
+  Partial<Pick<Awaited<ReturnType<typeof createXCenterOIDC>>, 'refresh'>>;
 
 export function xcenterRegistration(config: Config) {
   const {
@@ -73,15 +76,54 @@ export async function registerXCenter(
   ) {
     throw new Error('Link existing Unmasked accounts before enabling X-Center ID-only sign-in');
   }
-  const oauth = await createOAuth({
-    ...registration,
-    file: false,
-    scopes: passwordless
-      ? ['openid', 'profile', 'app_data', 'friends', 'email', 'age_range']
-      : ['openid', 'profile', 'app_data', 'friends'],
-  });
-  const storeGrant = registerXCenterData(app, db, auth, registration.clientId);
-  const approveNative = registerXCenterNative(app, db, config.WEB_ORIGIN, auth, storeGrant);
+  const scopes: NonNullable<ServerConfigOptions['scopes']> = [
+    'openid',
+    'profile',
+    'app_data',
+    'friends',
+  ];
+  if (passwordless) scopes.push('email', 'age_range');
+  if (config.XCENTER_SESSION_KEY) scopes.push('offline_access');
+  const oauth = await createOAuth({ ...registration, file: false, scopes });
+  if (config.XCENTER_SESSION_KEY && !oauth.refresh)
+    throw new Error('SDK renewal is required for persistent sessions');
+  const renewal =
+    config.XCENTER_SESSION_KEY && oauth.refresh
+      ? xcenterRenewal(
+          db,
+          Buffer.from(config.XCENTER_SESSION_KEY, 'hex'),
+          issuer + ':' + registration.clientId,
+          oauth.refresh,
+          auth.revoke,
+        )
+      : undefined;
+  if (renewal) auth.setIssuerRenewal(renewal.access);
+  const storeGrant = registerXCenterData(app, db, auth, registration.clientId, renewal?.access);
+  async function issueProvider(
+    user: UserRow,
+    device: string,
+    reply: FastifyReply,
+    tokens: Tokens,
+    accessExpiry: number,
+  ) {
+    const lifetime = Math.ceil((accessExpiry - Date.now()) / 1000);
+    if (lifetime < 1) return fail(401, 'X-Center ID sign-in expired');
+    const persistent = !!(renewal && tokens.refresh_token);
+    const session = await auth.issue(
+      user,
+      device,
+      reply,
+      persistent ? issuerIdleSeconds : lifetime,
+      persistent
+        ? (tx, id) =>
+            renewal!.save(tx, id, tokens.access_token, tokens.refresh_token!, accessExpiry)
+        : undefined,
+      persistent,
+    );
+    if (!persistent) storeGrant(session.sessionId, tokens.access_token, lifetime);
+    return session;
+  }
+  const approveNative = registerXCenterNative(app, db, config.WEB_ORIGIN, issueProvider);
   const cookieOptions = {
     httpOnly: true,
     secure: true,
@@ -194,7 +236,7 @@ export async function registerXCenter(
       );
       return reply.redirect(result('link', link ? 'linked' : 'unavailable'));
     }
-    // The delegated grant is held in API memory only. Bound the product session to its expiry.
+    // A provider refresh token is the only evidence that persistence was granted.
     const lifetime = Math.min(600, Math.floor(tokens.expires_in ?? 0));
     if (!tokens.access_token || !Number.isFinite(lifetime) || lifetime < 1)
       return reply.redirect(result(mode, 'failed'));
@@ -202,14 +244,14 @@ export async function registerXCenter(
     const user = linked ?? (passwordless ? await provisionXCenterAccount(db, identity) : undefined);
     if (!user)
       return reply.redirect(result('signin', passwordless ? 'profile-required' : 'unlinked'));
+    const accessExpiry = Date.now() + lifetime * 1000;
     if (attempt.native_handoff) {
-      approveNative(attempt.native_handoff, user, tokens.access_token, lifetime);
+      approveNative(attempt.native_handoff, user, tokens, accessExpiry);
       return reply
         .type('text/plain; charset=utf-8')
         .send('Signed in to Unmasked. You can return to the app.');
     }
-    const session = await auth.issue(user, 'X-Center ID · Web', reply, lifetime);
-    storeGrant(session.sessionId, tokens.access_token, lifetime);
+    await issueProvider(user, 'X-Center ID · Web', reply, tokens, accessExpiry);
     return reply.redirect(result('signin', 'signed-in'));
   });
 }

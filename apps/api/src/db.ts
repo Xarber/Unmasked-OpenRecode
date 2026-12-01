@@ -50,6 +50,7 @@ export async function migrate(db: Db) {
     [2, '002_access_tokens.sql'],
     [3, '003_xcenter_identity.sql'],
     [4, '004_xcenter_native_handoff.sql'],
+    [5, '005_xcenter_renewal.sql'],
   ] as const) {
     const sql = await readFile(new URL('../migrations/' + file, import.meta.url), 'utf8');
     await db.transaction(async (tx) => {

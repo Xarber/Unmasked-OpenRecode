@@ -12,6 +12,7 @@ export interface Session {
   user_id: string;
   access_hash: string;
   refresh_hash: string;
+  persistent: boolean;
 }
 export interface UserRow {
   id: string;
@@ -41,18 +42,22 @@ export const profile = (u: UserRow) => ({
   typingIndicators: u.typing_indicators,
 });
 export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
+  let renewIssuer: ((id: string, active?: boolean) => Promise<unknown>) | undefined;
   const mailbox: { email: string; purpose: string; token: string }[] = [];
-  async function requireSession(req: FastifyRequest) {
+  async function requireSession(req: FastifyRequest, renew = true) {
     const raw = req.headers.authorization?.replace(/^Bearer /, '');
     if (!raw) fail(401, 'Please sign in');
-    return authenticate(raw!);
+    const session = await authenticate(raw!);
+    if (renew) await renewIssuer?.(session.id);
+    return session;
   }
-  async function authenticate(raw: string) {
+  async function authenticate(raw: string, passive = false) {
     const [s] = await db.query<Session>(
       'SELECT s.* FROM sessions s JOIN access_tokens a ON a.session_id=s.id WHERE a.token_hash=$1 AND a.expires_at>now() AND s.expires_at>now()',
       [hash(raw)],
     );
     if (!s) fail(401, 'Session expired');
+    if (passive) await renewIssuer?.(s!.id, false);
     return s!;
   }
   async function mail(user: UserRow, purpose: string) {
@@ -73,28 +78,42 @@ export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
       mailbox.push({ email: user.email, purpose, token: raw });
     }
   }
-  async function issue(user: UserRow, device: string, reply: FastifyReply, lifetime = 2592000) {
+  async function issue(
+    user: UserRow,
+    device: string,
+    reply: FastifyReply,
+    lifetime = 2592000,
+    saveGrant?: (tx: Db, id: string) => Promise<void>,
+    persistent = true,
+  ) {
     const access = token(),
       refresh = token(),
       id = randomUUID();
     await db.transaction(async (tx) => {
       await tx.query(
-        "INSERT INTO sessions(id,user_id,access_hash,refresh_hash,access_until,expires_at,device) VALUES($1,$2,$3,$4,now()+interval '15 minutes',now()+$5::integer*interval '1 second',$6)",
-        [id, user.id, hash(access), hash(refresh), lifetime, device],
+        "INSERT INTO sessions(id,user_id,access_hash,refresh_hash,access_until,expires_at,device,persistent) VALUES($1,$2,$3,$4,now()+interval '15 minutes',now()+$5::integer*interval '1 second',$6,$7)",
+        [id, user.id, hash(access), hash(refresh), lifetime, device, persistent],
       );
       await tx.query(
         "INSERT INTO access_tokens(token_hash,session_id,expires_at) VALUES($1,$2,now()+interval '15 minutes')",
         [hash(access), id],
       );
+      await saveGrant?.(tx, id);
     });
     reply.setCookie('refresh', refresh, {
       httpOnly: true,
       secure: c.NODE_ENV === 'production',
       sameSite: 'strict',
       path: '/auth',
-      maxAge: lifetime,
+      ...(persistent ? { maxAge: lifetime } : {}),
     });
-    return { accessToken: access, refreshToken: refresh, profile: profile(user), sessionId: id };
+    return {
+      accessToken: access,
+      refreshToken: refresh,
+      profile: profile(user),
+      sessionId: id,
+      persistent,
+    };
   }
   async function registerLegacyRoutes(app: FastifyInstance) {
     app.post(
@@ -191,9 +210,18 @@ export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
   async function registerRoutes(app: FastifyInstance) {
     if (c.AUTH_MODE !== 'xcenter') await registerLegacyRoutes(app);
     app.post('/auth/refresh', async (req, reply) => {
-      const b = z.object({ refreshToken: z.string().max(100).optional() }).parse(req.body ?? {});
+      const b = z
+        .object({ refreshToken: z.string().max(100).optional(), reconnect: z.boolean().optional() })
+        .parse(req.body ?? {});
       const raw = b.refreshToken ?? req.cookies.refresh;
       if (!raw) fail(401, 'Please sign in');
+      if (renewIssuer && !b.reconnect) {
+        const [current] = await db.query<{ id: string }>(
+          'SELECT id FROM sessions WHERE refresh_hash=$1 AND expires_at>now()',
+          [hash(raw!)],
+        );
+        if (current) await renewIssuer(current.id);
+      }
       const access = token(),
         refresh = token();
       const s = await db.transaction(async (tx) => {
@@ -213,7 +241,14 @@ export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
         secure: c.NODE_ENV === 'production',
         sameSite: 'strict',
         path: '/auth',
-        maxAge: Math.max(0, Math.floor((new Date(s.expires_at).getTime() - Date.now()) / 1000)),
+        ...(s.persistent
+          ? {
+              maxAge: Math.max(
+                0,
+                Math.floor((new Date(s.expires_at).getTime() - Date.now()) / 1000),
+              ),
+            }
+          : {}),
       });
       const [u] = await db.query<UserRow>('SELECT * FROM users WHERE id=$1', [s.user_id]);
       return {
@@ -221,10 +256,11 @@ export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
         ...(req.cookies.refresh && !b.refreshToken ? {} : { refreshToken: refresh }),
         profile: profile(u!),
         sessionId: s.id,
+        persistent: s.persistent,
       };
     });
     app.post('/auth/logout', async (req, reply) => {
-      const s = await requireSession(req);
+      const s = await requireSession(req, false);
       await db.query('DELETE FROM sessions WHERE id=$1', [s.id]);
       revoke(s.id);
       reply.clearCookie('refresh', { path: '/auth' });
@@ -245,5 +281,15 @@ export function authService(db: Db, c: Config, revoke: (sid: string) => void) {
       return { ok: true };
     });
   }
-  return { requireSession, authenticate, registerRoutes, mailbox, issue };
+  return {
+    requireSession,
+    authenticate,
+    registerRoutes,
+    mailbox,
+    issue,
+    revoke,
+    setIssuerRenewal: (fn: typeof renewIssuer) => {
+      renewIssuer = fn;
+    },
+  };
 }

@@ -13,6 +13,7 @@ const schema = z.object({
   AUTH_MODE: z.enum(['legacy', 'xcenter']).optional(),
   XCENTER_CLIENT_ID: z.string().optional(),
   XCENTER_CLIENT_SECRET: z.string().optional(),
+  XCENTER_SESSION_KEY: z.union([z.literal(''), z.string().regex(/^[0-9a-f]{64}$/)]).optional(),
   XCENTER_REDIRECT_URI: z.string().optional(),
   MAIL_FROM: z.string().default('Unmasked <noreply@example.invalid>'),
 });

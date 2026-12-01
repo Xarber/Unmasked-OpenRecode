@@ -31,36 +31,44 @@ test('registered callback binds the browser, links an existing account, and cons
     [original, 'fixture@example.invalid', 'fixture', await passwordHash(password), 'adult'],
   );
   let exchanges = 0;
-  const { app } = await createApp(db, config, async (options) => {
-    assert.equal(options.redirectUri, callback);
-    assert.ok(options.scopes?.includes('app_data') && options.scopes.includes('friends'));
-    return {
-      async begin() {
-        const state = randomUUID();
-        const url = new URL('https://id.xcenter.it/auth');
-        url.searchParams.set('state', state);
-        return {
-          url,
-          transaction: {
-            state,
-            nonce: 'test-nonce',
-            verifier: 'test-verifier',
-            expiresAt: Date.now() + 60_000,
-          },
-        };
-      },
-      async complete(url, transaction) {
-        const parsed = new URL(url);
-        assert.equal(parsed.origin + parsed.pathname, callback);
-        assert.equal(parsed.searchParams.get('state'), transaction.state);
-        exchanges++;
-        return {
-          tokens: { access_token: 'mock', expires_in: 60, token_type: 'Bearer' },
-          identity: { sub: 'same-registration-subject', email: 'different@example.invalid' },
-        };
-      },
-    };
-  });
+  const { app } = await createApp(
+    db,
+    { ...config, XCENTER_SESSION_KEY: '8b'.repeat(32) },
+    async (options) => {
+      assert.equal(options.redirectUri, callback);
+      assert.ok(options.scopes?.includes('offline_access'));
+      assert.ok(options.scopes?.includes('app_data') && options.scopes.includes('friends'));
+      return {
+        async begin() {
+          const state = randomUUID();
+          const url = new URL('https://id.xcenter.it/auth');
+          url.searchParams.set('state', state);
+          return {
+            url,
+            transaction: {
+              state,
+              nonce: 'test-nonce',
+              verifier: 'test-verifier',
+              expiresAt: Date.now() + 60_000,
+            },
+          };
+        },
+        async refresh() {
+          throw Error('A declined grant cannot renew');
+        },
+        async complete(url, transaction) {
+          const parsed = new URL(url);
+          assert.equal(parsed.origin + parsed.pathname, callback);
+          assert.equal(parsed.searchParams.get('state'), transaction.state);
+          exchanges++;
+          return {
+            tokens: { access_token: 'mock', expires_in: 60, token_type: 'Bearer' },
+            identity: { sub: 'same-registration-subject', email: 'different@example.invalid' },
+          };
+        },
+      };
+    },
+  );
   try {
     const signedIn = await app.inject({
       url: '/auth/login',
@@ -109,7 +117,7 @@ test('registered callback binds the browser, links an existing account, and cons
     const session = await app.inject(signIn);
     assert.match(String(session.headers.location), /\?xcenter=signed-in$/);
     const refresh = session.cookies.find((cookie) => cookie.name === 'refresh');
-    assert.equal(refresh?.maxAge, 60);
+    assert.equal(refresh?.maxAge, undefined);
     assert.ok(refresh?.httpOnly);
     const resumed = await app.inject({
       url: '/auth/refresh',
@@ -117,6 +125,8 @@ test('registered callback binds the browser, links an existing account, and cons
       cookies: { refresh: refresh.value },
     });
     assert.equal(resumed.json().profile.id, original);
+    assert.equal(resumed.json().persistent, false);
+    assert.deepEqual(await db.query('SELECT session_id FROM xcenter_session_grants'), []);
     const managed = await app.inject({
       url: '/xcenter/account',
       headers: { authorization: `Bearer ${resumed.json().accessToken}` },
@@ -295,6 +305,115 @@ test('passwordless mode provisions by verified subject and preserves existing ac
     await assert.rejects(createApp(db, passwordless, oauth), /Link existing Unmasked accounts/);
   } finally {
     await app.close();
+    await db.close();
+  }
+});
+
+test('Stay signed in stores consented grants encrypted and rotates each issuer token once', async () => {
+  const db = await database();
+  await migrate(db);
+  const optedIn: Config = { ...config, AUTH_MODE: 'xcenter', XCENTER_SESSION_KEY: '9a'.repeat(32) };
+  const presented: string[] = [];
+  const oauth: NonNullable<Parameters<typeof createApp>[2]> = async ({ scopes }) => {
+    assert.ok(scopes?.includes('offline_access'));
+    return {
+      async begin() {
+        const state = randomUUID();
+        const url = new URL('https://id.xcenter.it/auth');
+        url.searchParams.set('state', state);
+        return {
+          url,
+          transaction: {
+            state,
+            nonce: 'fixture',
+            verifier: 'fixture',
+            expiresAt: Date.now() + 60_000,
+          },
+        };
+      },
+      async complete() {
+        return {
+          tokens: {
+            access_token: 'issuer-access-first',
+            refresh_token: 'issuer-refresh-first',
+            expires_in: 600,
+            token_type: 'Bearer',
+          },
+          identity: {
+            sub: 'persistent-subject',
+            email: 'persistent@example.invalid',
+            email_verified: true,
+            age_range: 'adult',
+          },
+        };
+      },
+      async refresh(token) {
+        presented.push(token);
+        if (token !== 'issuer-refresh-first') throw Error('Rejected grant');
+        return {
+          access_token: 'issuer-access-next',
+          refresh_token: 'issuer-refresh-next',
+          expires_in: 600,
+          token_type: 'Bearer',
+        };
+      },
+    };
+  };
+  let runtime = await createApp(db, optedIn, oauth);
+  try {
+    const start = await runtime.app.inject({
+      method: 'POST',
+      url: '/auth/xcenter/start',
+      payload: { mode: 'signin' },
+    });
+    const state = new URL(start.json().authorizationUrl).searchParams.get('state');
+    const browser = start.cookies.find((cookie) => cookie.name === 'xcenter_login');
+    assert.ok(browser);
+    const callback = await runtime.app.inject({
+      url: '/account/callback?code=fixture&state=' + state,
+      cookies: { xcenter_login: browser.value },
+    });
+    const cookie = callback.cookies.find((value) => value.name === 'refresh');
+    assert.equal(cookie?.maxAge, 14 * 24 * 60 * 60);
+    assert.ok(cookie?.httpOnly);
+    const [grant] = await db.query<{ credentials: string; session_id: string }>(
+      'SELECT credentials,session_id FROM xcenter_session_grants',
+    );
+    assert.ok(grant && !grant.credentials.includes('issuer-'));
+    assert.notEqual(cookie.value, 'issuer-refresh-first');
+    await runtime.app.close();
+    runtime = await createApp(db, optedIn, oauth);
+    const resumed = await runtime.app.inject({
+      method: 'POST',
+      url: '/auth/refresh',
+      cookies: { refresh: cookie.value },
+    });
+    assert.equal(resumed.statusCode, 200);
+    assert.equal(resumed.json().persistent, true);
+    assert.equal(resumed.json().refreshToken, undefined);
+
+    await db.query(
+      "UPDATE xcenter_session_grants SET access_expires_at = now() + interval '20 seconds'",
+    );
+    const headers = { authorization: `Bearer ${resumed.json().accessToken}` };
+    const results = await Promise.all(
+      ['/users/me', '/xcenter/account'].map((url) => runtime.app.inject({ url, headers })),
+    );
+    assert.deepEqual(
+      results.map((result) => result.statusCode),
+      [200, 200],
+    );
+    assert.deepEqual(presented, ['issuer-refresh-first']);
+
+    await db.query(
+      "UPDATE xcenter_session_grants SET access_expires_at = now() - interval '1 second'",
+    );
+    assert.equal((await runtime.app.inject({ url: '/users/me', headers })).statusCode, 401);
+    assert.deepEqual(presented, ['issuer-refresh-first', 'issuer-refresh-next']);
+    assert.deepEqual(await db.query('SELECT id FROM sessions'), []);
+    assert.deepEqual(await db.query('SELECT session_id FROM xcenter_session_grants'), []);
+  } finally {
+    await runtime.app.close();
     await db.close();
   }
 });

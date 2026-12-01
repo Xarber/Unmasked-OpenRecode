@@ -42,3 +42,9 @@ The requested deployment and accounts API check take priority. SSH recovered and
 Deployment confirmed at `ef747f8`. Continue with live passkey sign-in and delegated data verification when an isolated account can complete the issuer prompt, and native device verification when artifacts and devices are available. Evaluate storage pressure and schedule failure-isolated backups before wider rollout.
 
 UADS §0 five-hour checkpoint: 9% remaining, reset December 2 at 02:54 CET. Weekly checkpoint skipped per user instruction. Production remains live at ef747f8. Resume with authenticated sign-in verification and database backup scheduling. The workspace audit and native runtime checks still block a native release.
+
+## Stay signed in · 2026-12-01
+
+| Order / ID | Priority | Request | Status | Evidence or next action |
+| --- | --- | --- | --- | --- |
+| 11 / UM-11 | High | Request the issuer’s Stay signed in permission for web and native. | Implemented | Opt-in scope, encrypted grants and rotation tests complete. Next gate is the minimal web/API build and controlled update. Complete live consent and native device verification when a test user can authenticate. |

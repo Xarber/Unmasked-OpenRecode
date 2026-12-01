@@ -63,7 +63,10 @@ export async function createApp(
     try {
       if (socket.handshake.headers.origin && socket.handshake.headers.origin !== c.WEB_ORIGIN)
         throw Error();
-      const s = await auth.authenticate(z.string().max(100).parse(socket.handshake.auth.token));
+      const s = await auth.authenticate(
+        z.string().max(100).parse(socket.handshake.auth.token),
+        true,
+      );
       socket.data.session = s;
       socket.data.token = socket.handshake.auth.token;
       next();
@@ -77,7 +80,9 @@ export async function createApp(
     socket.join(`session:${s.id}`);
     const timeout = setInterval(
       () =>
-        void auth.authenticate(socket.data.token as string).catch(() => socket.disconnect(true)),
+        void auth
+          .authenticate(socket.data.token as string, true)
+          .catch(() => socket.disconnect(true)),
       15000,
     );
     socket.on('disconnect', () => clearInterval(timeout));

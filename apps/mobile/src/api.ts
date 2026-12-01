@@ -22,6 +22,7 @@ export const authLost = (cb: () => void) => {
 export interface AuthResult {
   accessToken: string;
   refreshToken: string;
+  persistent?: boolean;
   profile: Profile;
   sessionId: string;
 }
@@ -30,7 +31,10 @@ export function accessToken() {
 }
 export async function acceptAuth(result: AuthResult) {
   access = result.accessToken;
-  if (Platform.OS !== 'web') await credentials.write(result.refreshToken);
+  if (Platform.OS !== 'web') {
+    if (result.persistent === false) await credentials.clear();
+    else await credentials.write(result.refreshToken);
+  }
   return result;
 }
 export async function clearAuth() {
@@ -45,7 +49,7 @@ export class ApiError extends Error {
     super(message);
   }
 }
-export async function refresh() {
+export async function refresh(reconnect = false) {
   if (!refreshPromise)
     refreshPromise = withRefreshLock(async () => {
       const refreshToken = await credentials.read();
@@ -53,7 +57,7 @@ export async function refresh() {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
+        body: JSON.stringify({ refreshToken: refreshToken ?? undefined, reconnect }),
       });
       if (!r.ok) throw new ApiError(r.status, 'Sign in to continue');
       return acceptAuth((await r.json()) as AuthResult);
@@ -82,7 +86,7 @@ export async function api<T = unknown>(
       await refresh();
       return api<T>(path, method, body, false);
     } catch (e) {
-      if (e instanceof ApiError) {
+      if (e instanceof ApiError && e.status === 401) {
         await clearAuth();
         onAuthLost();
       }

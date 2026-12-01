@@ -18,6 +18,7 @@ export function registerXCenterData(
   db: Db,
   auth: ReturnType<typeof authService>,
   clientId: string,
+  renewableAccess?: (id: string) => Promise<string | undefined>,
 ) {
   const grants = new Map<string, Grant>();
   const purge = () => {
@@ -30,13 +31,15 @@ export function registerXCenterData(
   });
 
   const current = async (req: FastifyRequest) => {
-    const session = await auth.requireSession(req);
+    const session = await auth.requireSession(req, false);
     const grant = grants.get(session.id);
-    if (!grant || grant.expiresAt <= Date.now())
-      return fail(403, 'Sign in with X-Center ID to use this feature');
+    const token =
+      (await renewableAccess?.(session.id)) ??
+      (grant && grant.expiresAt > Date.now() ? grant.token : undefined);
+    if (!token) return fail(403, 'Sign in with X-Center ID to use this feature');
     return {
       session,
-      user: createUserClient({ clientId, getAccessToken: () => grant.token }),
+      user: createUserClient({ clientId, getAccessToken: () => token }),
     };
   };
   const hosted = async <T>(operation: () => Promise<T>) => {
@@ -57,7 +60,7 @@ export function registerXCenterData(
 
   app.get('/xcenter/account', async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    const session = await auth.requireSession(req);
+    const session = await auth.requireSession(req, false);
     const linked = await db.query(
       'SELECT 1 FROM xcenter_identities WHERE user_id=$1 AND issuer=$2',
       [session.user_id, issuer],
@@ -65,7 +68,8 @@ export function registerXCenterData(
     const grant = grants.get(session.id);
     return {
       linked: linked.length > 0,
-      signedInWithXCenter: !!grant && grant.expiresAt > Date.now(),
+      signedInWithXCenter:
+        !!(await renewableAccess?.(session.id)) || (!!grant && grant.expiresAt > Date.now()),
     };
   });
 
