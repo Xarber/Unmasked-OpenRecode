@@ -84,3 +84,11 @@ Remote CI status is recorded below only after actual submission/observation. Loc
 - The live X-Center ID issuer accepted the registered callback and expanded scopes for verified email and age range. The complete authorization exchange and scope delivery remain unverified.
 - Live web still reports preview revision `fddb821`. Appliance SSH timed out on the tailnet and LAN routes. No release, build or production cutover was started.
 - Native handoff backend fixture rejected an incorrect verifier, allowed one browser launch, returned pending before approval, and issued exactly one session during simultaneous pickup attempts. UI and device validation remain pending.
+
+## X-Center production cutover · 2026-12-01
+
+- Deployed Expo Web and the dedicated passwordless API at revision `ef747f873d6702948d065be7a417bf0c39b8657f`. PostgreSQL and API health passed, all four schema migrations were present, and the worker started. No credentials were rotated.
+- Public HTTPS returned the matching web and API revisions, passwordless account capability, 401 for anonymous protected endpoints, 404 for legacy password login and 302 for a callback without state. The live WebSocket upgraded and rejected an anonymous Socket.IO session.
+- Chromium at desktop and mobile widths verified the landing, introduction dismissal and persistence, passwordless entry, and Service Worker registration. Desktop navigated from the actual sign-in button to the live issuer's sign-in page. Completing an authenticated account, FIDO2, and native device sign-in remains pending.
+- Backend runtime audit passed with zero findings after updating Engine.IO and ws. The wider workspace audit still reports issues in the Node client and build tooling. The deployed browser uses the platform WebSocket implementation. Native distribution and the broader quality gate remain pending.
+- First reload check saw the old preview config and restored it. A retry waited for Nginx to apply the change before verifying. The previous preview and config are retained in the release's rollback record. The restricted initial PostgreSQL dump passed archive inspection. Scheduled, failure-isolated backup and restoration are still pending. Appliance root had 1.3 GB free after cutover, with 34 GB on the shared data volume.
