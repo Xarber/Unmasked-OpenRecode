@@ -106,3 +106,10 @@ Remote CI status is recorded below only after actual submission/observation. Loc
 - In the existing signed-in browser, Settings rendered the official SDK Account Overview with the issuer profile and a successfully decoded profile photo. Manage account & data opened Sync settings. Load saved appearance returned a hosted read without writing to the account.
 - TypeScript, lint, UADS validation and 20 automated tests passed. Fixtures covered authenticated profile and image reads, anonymous rejection, and preservation of the separate conversation identity. Native rendering and device-level verification remain pending.
 - The profile and appearance records are provided by X-Center ID. The full database move remains blocked on a separate verified service credential and a transaction-preserving migration design.
+
+## Conversation identity sync · 2026-12-04
+
+- Deployed matching web and API revision `bb7c1c2`. Preserved previous export and API image for rollback. No database migration or credential changes were required.
+- Signed-in Settings showed the official Account Overview, a matching conversation display name, read-only Display name and Username, and editable About you and Check-in. Browser masking prevented direct comparison of the username string; no mismatch notice was shown. The conversation list rendered. No existing message thread was independently verified.
+- TypeScript, lint, UADS structural validation and 20 automated tests passed. The expanded X-Center ID fixture verified actual synchronized username and name, owner UUID continuity, punctuation in provider handles, collision safety, rejection of an unrelated subject, preservation and editing of About you and Check-in, and invite validity after a username change.
+- Native device rendering remains pending.

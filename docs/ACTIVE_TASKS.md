@@ -59,6 +59,6 @@ The production backup timer is enabled, and its initial dump restored successful
 
 | Order / ID | Priority | Request | Status | Evidence or next action |
 | --- | --- | --- | --- | --- |
-| 13 / UM-13 | High | Make the conversation display name and username follow X-Center ID. Keep About you and Check-in in Conversation profile. | Implemented | Validated issuer claims sync on sign-in, app entry and foreground. Local fixture tests cover stable ownership, collisions, old invitations and editable bio/check-in. Next gate is web/API deployment and signed-in browser verification. |
+| 13 / UM-13 | High | Make the conversation display name and username follow X-Center ID. Keep About you and Check-in in Conversation profile. | Implemented | Deployed at `bb7c1c2`. The signed-in browser showed matching name and read-only identity fields; About you and Check-in remained editable. Browser masking prevented direct username comparison. API fixture tests cover exact handle matching, stable ownership, collisions, old invitations and private-field edits. Conversation-list navigation verified; an existing message thread and native device runtime still require verification. |
 
 Five-hour usage checkpoint on December 4: 3% remaining. The account card and sync controls are deployed at 2679a99. No conversation identity changes have been applied. Resume UM-13 after the five-hour reset on 2026-12-04 at 18:13 CET.
