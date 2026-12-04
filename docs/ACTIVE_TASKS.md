@@ -56,3 +56,9 @@ The production backup timer is enabled, and its initial dump restored successful
 | Order / ID | Priority | Request | Status | Evidence or next action |
 | --- | --- | --- | --- | --- |
 | 12 / UM-12 | High | Display the issuer profile in Account Overview and open sync settings from it. | Verified (web) | Deployed at `2679a99`. The real signed-in browser loaded the provider name, username and photo; Manage account & data opened Sync settings and loaded the hosted appearance record. Native device testing and the full storage migration remain tracked separately. |
+
+| Order / ID | Priority | Request | Status | Evidence or next action |
+| --- | --- | --- | --- | --- |
+| 13 / UM-13 | High | Make the conversation display name and username follow X-Center ID. Keep About you and Check-in in Conversation profile. | Queued | Replace the previous separation decision for display name and username. Project validated issuer claims into the conversation identity using the existing immutable user ID. Handle handle collisions and missing claims without reassigning accounts. Keep the two existing editable fields in place. Test a returning linked account, then deploy and verify Settings and a conversation. |
+
+Five-hour usage checkpoint on December 4: 3% remaining. The account card and sync controls are deployed at 2679a99. No conversation identity changes have been applied. Resume UM-13 after the five-hour reset on 2026-12-04 at 18:13 CET.
