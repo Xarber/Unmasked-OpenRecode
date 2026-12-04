@@ -192,6 +192,21 @@ export function Provider({ children }: { children: React.ReactNode }) {
     };
   }, [lock]);
   useEffect(() => {
+    if (!user || !online) return;
+    let active = true;
+    void api<{ theme: string | null }>('/xcenter/settings/appearance')
+      .then(({ theme }) => {
+        if (active && theme && ['system', 'light', 'dark'].includes(theme)) {
+          setThemeState(theme);
+          void write('theme', theme);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id, online]);
+  useEffect(() => {
     if (!user) return;
     let cancelled = false;
     void updateQueue(user.id, (x) => x).then((items) => {

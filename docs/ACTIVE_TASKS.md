@@ -50,3 +50,9 @@ UADS §0 five-hour checkpoint: 9% remaining, reset December 2 at 02:54 CET. Week
 | 11 / UM-11 | High | Request the issuer’s Stay signed in permission for web and native. | Implemented | Deployed at `34dc403`. The two live authorization paths request `offline_access` and the issuer accepts the request. Encrypted rotation, rejection and restart behaviour passed on fixtures. Complete live consent and native device verification with an authenticated test account. |
 
 The production backup timer is enabled, and its initial dump restored successfully in a temporary PostgreSQL container. Move encrypted backups to a failure-isolated destination and document independent key recovery before wider rollout.
+
+## Account Overview · 2026-12-04
+
+| Order / ID | Priority | Request | Status | Evidence or next action |
+| --- | --- | --- | --- | --- |
+| 12 / UM-12 | High | Display the issuer profile in Account Overview and open sync settings from it. | Implemented | Uses SDK Account Overview and private issuer profile/photo endpoints. Run the web export and staged API update, then verify the signed-in Settings page and its modal. Full messaging data migration remains tracked by UM-09. |

@@ -7,6 +7,17 @@ import type { Db } from './db.js';
 import { fail } from './security.js';
 
 const appearance = z.object({ theme: z.enum(['system', 'light', 'dark']) });
+const profileText = z.string().trim().min(1).max(254).optional();
+const profileClaims = z.object({
+  sub: z.string(),
+  name: profileText,
+  given_name: profileText,
+  family_name: profileText,
+  preferred_username: profileText,
+  email: z.email().max(254).optional(),
+  xcenter_verified: z.boolean().optional(),
+  picture: z.string().max(2048).optional(),
+});
 const collection = 'settings';
 const recordId = 'appearance';
 const requestTimeout = () => AbortSignal.timeout(8000);
@@ -71,6 +82,61 @@ export function registerXCenterData(
       signedInWithXCenter:
         !!(await renewableAccess?.(session.id)) || (!!grant && grant.expiresAt > Date.now()),
     };
+  });
+
+  app.get('/xcenter/profile', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { user, session } = await current(req);
+    return hosted(async () => {
+      const [link] = await db.query<{ subject: string }>(
+        'SELECT subject FROM xcenter_identities WHERE user_id=$1 AND issuer=$2',
+        [session.user_id, issuer],
+      );
+      const profile = profileClaims.parse(await user.userInfo({ signal: requestTimeout() }));
+      if (!link || profile.sub !== link.subject) throw new Error('Unexpected issuer subject');
+      return {
+        clientId,
+        name: profile.name,
+        givenName: profile.given_name,
+        surname: profile.family_name,
+        username: profile.preferred_username,
+        email: profile.email,
+        verified: profile.xcenter_verified === true,
+        hasPhoto: !!profile.picture,
+      };
+    });
+  });
+  app.get('/xcenter/profile/photo', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { user } = await current(req);
+    return hosted(async () => {
+      const image = await user.avatar({ signal: requestTimeout() });
+      const type = image.headers.get('content-type')?.split(';')[0];
+      if (
+        !type ||
+        !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type) ||
+        !image.body
+      ) {
+        await image.body?.cancel();
+        return reply.code(404).send({ message: 'Profile photo unavailable' });
+      }
+      const reader = image.body.getReader();
+      const buffers: Uint8Array[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > 1024 * 1024)
+            return reply.code(413).send({ message: 'Profile photo is too large' });
+          buffers.push(value);
+        }
+      } finally {
+        await reader.cancel();
+      }
+      return { data: 'data:' + type + ';base64,' + Buffer.concat(buffers).toString('base64') };
+    });
   });
 
   app.get('/xcenter/settings/appearance', async (req, reply) => {

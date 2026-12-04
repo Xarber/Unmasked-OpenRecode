@@ -5,7 +5,7 @@ import React, { useState, useRef } from 'react';
 import { View, Pressable, Switch, Platform } from 'react-native';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { api } from '../src/api';
+import { api, ApiError } from '../src/api';
 import { useApp } from '../src/provider';
 import { clearReadCache } from '../src/storage';
 import { exportText } from '../src/export';
@@ -52,6 +52,19 @@ export default function Settings() {
       setBusy(false);
     }
   }
+  async function saveTheme(theme: string) {
+    app.setTheme(theme);
+    if (!app.online) return;
+    await action(async () => {
+      try {
+        const path = '/xcenter/settings/appearance';
+        const { revision } = await api<{ revision: number }>(path);
+        await api(path, 'PUT', { theme, revision });
+      } catch (error) {
+        if (!(error instanceof ApiError && [403, 404].includes(error.status))) throw error;
+      }
+    });
+  }
   async function setPrivacy(
     field: 'discoverable' | 'readReceipts' | 'typingIndicators',
     value: boolean,
@@ -70,7 +83,8 @@ export default function Settings() {
     <Shell title="Settings" subtitle="Make this space feel like yours." scroll>
       <XCenterSettings />
       <Card>
-        <SectionHeading title="Your profile" icon="person-circle-outline" />
+        <SectionHeading title="Conversation profile" icon="person-circle-outline" />
+        <Label muted>Your display name and username for conversations and discovery.</Label>
         <Field label="Display name" value={name} onChangeText={setName} />
         <Field label="Username" value={handle} onChangeText={setHandle} autoCapitalize="none" />
         <Field
@@ -107,7 +121,8 @@ export default function Settings() {
               key={theme}
               title={`${app.theme === theme ? '✓ ' : ''}${theme[0]!.toUpperCase() + theme.slice(1)}`}
               secondary={app.theme !== theme}
-              onPress={() => app.setTheme(theme)}
+              disabled={busy}
+              onPress={() => void saveTheme(theme)}
             />
           ))}
         </View>

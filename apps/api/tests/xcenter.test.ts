@@ -36,7 +36,7 @@ test('registered callback binds the browser, links an existing account, and cons
     { ...config, XCENTER_SESSION_KEY: '8b'.repeat(32) },
     async (options) => {
       assert.equal(options.redirectUri, callback);
-      assert.ok(options.scopes?.includes('offline_access'));
+      assert.ok(options.scopes?.includes('offline_access') && options.scopes.includes('profile'));
       assert.ok(options.scopes?.includes('app_data') && options.scopes.includes('friends'));
       return {
         async begin() {
@@ -138,6 +138,20 @@ test('registered callback binds the browser, links an existing account, and cons
       assert.equal(new URL(url).origin, 'https://id.xcenter.it');
       const sent = new Headers(init.headers);
       assert.equal(sent.get('Authorization'), 'Bearer mock');
+      if (new URL(url).pathname === '/me') {
+        return Response.json({
+          sub: 'same-registration-subject',
+          given_name: 'Sample',
+          family_name: 'Person',
+          preferred_username: 'provider_sample',
+          picture: 'https://id.xcenter.it/v1/profile/avatar',
+        });
+      }
+      if (new URL(url).pathname === '/v1/profile/avatar') {
+        return new Response(new Uint8Array([1, 2, 3]), {
+          headers: { 'Content-Type': 'image/png' },
+        });
+      }
       if (new URL(url).pathname === '/v1/profile/friends') {
         return Response.json({
           friends: [
@@ -152,6 +166,22 @@ test('registered callback binds the browser, links an existing account, and cons
       assert.deepEqual(JSON.parse(String(init.body)), { data: { theme: 'dark' }, public: false });
       return Response.json({ revision: 1 });
     });
+    const privateProfile = await app.inject({ url: '/xcenter/profile', headers });
+    assert.equal(privateProfile.headers['cache-control'], 'private, no-store');
+    assert.deepEqual(privateProfile.json(), {
+      clientId: 'xid-fixture',
+      givenName: 'Sample',
+      surname: 'Person',
+      username: 'provider_sample',
+      verified: false,
+      hasPhoto: true,
+    });
+    const photo = await app.inject({ url: '/xcenter/profile/photo', headers });
+    assert.equal(photo.headers['cache-control'], 'private, no-store');
+    assert.deepEqual(photo.json(), { data: 'data:image/png;base64,AQID' });
+    assert.equal((await app.inject({ url: '/xcenter/profile' })).statusCode, 401);
+    const localProfile = await app.inject({ url: '/users/me', headers });
+    assert.equal(localProfile.json().username, 'fixture');
     const loaded = await app.inject({ url: appearancePath, headers });
     assert.deepEqual(loaded.json(), { theme: null, revision: 0 });
     const save = await app.inject({
