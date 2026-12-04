@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { database, migrate } from '../src/db.js';
 import { hash, passwordHash } from '../src/security.js';
+import { syncConversationIdentity } from '../src/xcenter-accounts.js';
 import type { Config } from '../src/config.js';
 
 const origin = 'https://unmasked.example';
@@ -134,6 +135,16 @@ test('registered callback binds the browser, links an existing account, and cons
     assert.deepEqual(managed.json(), { linked: true, signedInWithXCenter: true });
     const headers = { authorization: `Bearer ${resumed.json().accessToken}` };
     const appearancePath = '/xcenter/settings/appearance';
+    await db.query("UPDATE users SET bio='Keep this bio',status='Keep this status' WHERE id=$1", [
+      original,
+    ]);
+    const previousInvite = await app.inject({
+      url: '/connections/invitation',
+      method: 'POST',
+      headers,
+    });
+    assert.equal(previousInvite.statusCode, 200);
+    const invitation = new URL(previousInvite.json().url).searchParams.get('invitation');
     t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
       assert.equal(new URL(url).origin, 'https://id.xcenter.it');
       const sent = new Headers(init.headers);
@@ -182,6 +193,94 @@ test('registered callback binds the browser, links an existing account, and cons
     assert.equal((await app.inject({ url: '/xcenter/profile' })).statusCode, 401);
     const localProfile = await app.inject({ url: '/users/me', headers });
     assert.equal(localProfile.json().username, 'fixture');
+    const synced = await app.inject({ url: '/xcenter/profile/sync', method: 'POST', headers });
+    assert.equal(synced.statusCode, 200);
+    assert.equal(synced.json().id, original);
+    assert.equal(synced.json().username, 'provider_sample');
+    assert.equal(synced.json().displayName, 'Sample Person');
+    assert.equal(synced.json().bio, 'Keep this bio');
+    assert.equal(synced.json().status, 'Keep this status');
+    assert.equal(
+      (
+        await app.inject({
+          url: '/users/me',
+          method: 'PATCH',
+          headers,
+          payload: { username: 'new_local' },
+        })
+      ).statusCode,
+      403,
+    );
+    assert.equal(
+      (
+        await app.inject({
+          url: '/users/me',
+          method: 'PATCH',
+          headers,
+          payload: { bio: 'Edited bio', status: 'Edited check-in' },
+        })
+      ).statusCode,
+      200,
+    );
+    const [saved] = await db.query<{ id: string; username: string; bio: string; status: string }>(
+      'SELECT id,username,bio,status FROM users WHERE id=$1',
+      [original],
+    );
+    assert.deepEqual(saved, {
+      id: original,
+      username: 'provider_sample',
+      bio: 'Edited bio',
+      status: 'Edited check-in',
+    });
+    const friend = randomUUID();
+    await db.query(
+      "INSERT INTO users(id,email,username,display_name,password_hash,age_band,verified) VALUES($1,'friend@example.invalid','new.friend','Friend',$2,'adult',true)",
+      [friend, await passwordHash(password)],
+    );
+    const friendLogin = await app.inject({
+      url: '/auth/login',
+      method: 'POST',
+      payload: { email: 'friend@example.invalid', password },
+    });
+    const friendHeaders = { authorization: 'Bearer ' + friendLogin.json().accessToken };
+    assert.equal(
+      (
+        await app.inject({
+          url: '/connections/requests',
+          method: 'POST',
+          headers: friendHeaders,
+          payload: { username: 'fixture', invitation },
+        })
+      ).statusCode,
+      201,
+    );
+    const [request] = await db.query<{ recipient_id: string }>(
+      'SELECT recipient_id FROM requests WHERE sender_id=$1',
+      [friend],
+    );
+    assert.equal(request?.recipient_id, original);
+    // A colliding handle remains assigned to its original account and never redirects identity.
+    const collision = await syncConversationIdentity(db, original, {
+      sub: 'same-registration-subject',
+      name: 'Updated Name',
+      preferred_username: 'new.friend',
+    });
+    assert.equal(collision?.username, 'provider_sample');
+    assert.equal(collision?.display_name, 'Updated Name');
+    const missing = await syncConversationIdentity(db, original, {
+      sub: 'same-registration-subject',
+    });
+    assert.equal(missing?.display_name, 'Updated Name');
+    assert.equal(
+      await syncConversationIdentity(db, original, { sub: 'wrong-subject', name: 'Attacker' }),
+      undefined,
+    );
+    const changed = await syncConversationIdentity(db, original, {
+      sub: 'same-registration-subject',
+      preferred_username: 'sample.new',
+    });
+    assert.equal(changed?.username, 'sample.new');
+
     const loaded = await app.inject({ url: appearancePath, headers });
     assert.deepEqual(loaded.json(), { theme: null, revision: 0 });
     const save = await app.inject({
@@ -214,6 +313,9 @@ test('passwordless mode provisions by verified subject and preserves existing ac
   const passwordless: Config = { ...config, AUTH_MODE: 'xcenter' };
   const synthetic = {
     sub: 'new-subject',
+    preferred_username: 'new.member',
+    given_name: 'New',
+    family_name: 'Friend',
     email: 'new@example.invalid',
     email_verified: true,
     age_range: 'teen' as const,

@@ -1,6 +1,6 @@
 import { applyWebUpdate } from '../src/pwa';
 // SPDX-License-Identifier: AGPL-3.0-only
-import { developerTools } from '../src/distribution';
+import { developerTools, hosted } from '../src/distribution';
 import React, { useState, useRef } from 'react';
 import { View, Pressable, Switch, Platform } from 'react-native';
 import { router } from 'expo-router';
@@ -42,6 +42,12 @@ export default function Settings() {
     [busy, setBusy] = useState(false);
   const taps = useRef({ count: 0, at: 0 });
   const q = useQuery({ queryKey: ['sessions'], queryFn: () => api<Device[]>('/sessions') });
+  const account = useQuery({
+    queryKey: ['xcenter-account', app.user?.id],
+    queryFn: () => api<{ linked: boolean }>('/xcenter/account'),
+    retry: false,
+  });
+  const managedIdentity = hosted || account.data?.linked === true;
   async function action(fn: () => Promise<unknown>) {
     setBusy(true);
     try {
@@ -84,9 +90,24 @@ export default function Settings() {
       <XCenterSettings />
       <Card>
         <SectionHeading title="Conversation profile" icon="person-circle-outline" />
-        <Label muted>Your display name and username for conversations and discovery.</Label>
-        <Field label="Display name" value={name} onChangeText={setName} />
-        <Field label="Username" value={handle} onChangeText={setHandle} autoCapitalize="none" />
+        <Label muted>
+          {managedIdentity
+            ? 'Your conversation name and username are managed by X-Center ID.'
+            : 'Your display name and username for conversations and discovery.'}
+        </Label>
+        <Field
+          label="Display name"
+          value={managedIdentity ? app.user!.displayName : name}
+          editable={!managedIdentity}
+          onChangeText={setName}
+        />
+        <Field
+          label="Username"
+          value={managedIdentity ? app.user!.username : handle}
+          editable={!managedIdentity}
+          onChangeText={setHandle}
+          autoCapitalize="none"
+        />
         <Field
           label="About you · shared only through Unmasked consent"
           value={bio}
@@ -104,11 +125,13 @@ export default function Settings() {
           disabled={busy}
           onPress={() =>
             void action(async () => {
-              await api('/users/me', 'PATCH', { displayName: name, username: handle, bio, status });
+              await api('/users/me', 'PATCH', {
+                ...(managedIdentity ? {} : { displayName: name, username: handle }),
+                bio,
+                status,
+              });
               await app.reloadUser();
-              app.setNotice(
-                'Profile saved. Your username can change without losing conversations.',
-              );
+              app.setNotice('Profile saved.');
             })
           }
         />

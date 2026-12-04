@@ -11,7 +11,11 @@ import { z } from 'zod';
 import type { authService, UserRow } from './auth.js';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
-import { findXCenterAccount, provisionXCenterAccount } from './xcenter-accounts.js';
+import {
+  findXCenterAccount,
+  provisionXCenterAccount,
+  syncConversationIdentity,
+} from './xcenter-accounts.js';
 import { nativeOpenPath, registerXCenterNative } from './xcenter-native.js';
 import { registerXCenterData } from './xcenter-data.js';
 import { issuerIdleSeconds, xcenterRenewal } from './xcenter-renewal.js';
@@ -230,10 +234,11 @@ export async function registerXCenter(
     const { identity, tokens } = completed;
     if (!identity.sub || identity.sub.length > 255) return reply.redirect(result(mode, 'failed'));
     if (attempt.link_session) {
-      const [link] = await db.query(
+      const [link] = await db.query<{ user_id: string }>(
         'INSERT INTO xcenter_identities(issuer,subject,user_id) SELECT $1,$2,user_id FROM sessions WHERE id=$3 AND expires_at>now() ON CONFLICT DO NOTHING RETURNING user_id',
         [issuer, identity.sub, attempt.link_session],
       );
+      if (link) await syncConversationIdentity(db, link.user_id, identity);
       return reply.redirect(result('link', link ? 'linked' : 'unavailable'));
     }
     // A provider refresh token is the only evidence that persistence was granted.
@@ -244,14 +249,16 @@ export async function registerXCenter(
     const user = linked ?? (passwordless ? await provisionXCenterAccount(db, identity) : undefined);
     if (!user)
       return reply.redirect(result('signin', passwordless ? 'profile-required' : 'unlinked'));
+    const synced = await syncConversationIdentity(db, user.id, identity);
+    if (!synced) return reply.redirect(result(mode, 'failed'));
     const accessExpiry = Date.now() + lifetime * 1000;
     if (attempt.native_handoff) {
-      approveNative(attempt.native_handoff, user, tokens, accessExpiry);
+      approveNative(attempt.native_handoff, synced, tokens, accessExpiry);
       return reply
         .type('text/plain; charset=utf-8')
         .send('Signed in to Unmasked. You can return to the app.');
     }
-    await issueProvider(user, 'X-Center ID · Web', reply, tokens, accessExpiry);
+    await issueProvider(synced, 'X-Center ID · Web', reply, tokens, accessExpiry);
     return reply.redirect(result('signin', 'signed-in'));
   });
 }

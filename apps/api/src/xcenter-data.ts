@@ -2,7 +2,8 @@
 import { createUserClient, issuer, XCenterError } from '@xcenter-id/client';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { authService } from './auth.js';
+import { syncConversationIdentity } from './xcenter-accounts.js';
+import { profile, type authService } from './auth.js';
 import type { Db } from './db.js';
 import { fail } from './security.js';
 
@@ -104,6 +105,16 @@ export function registerXCenterData(
         verified: profile.xcenter_verified === true,
         hasPhoto: !!profile.picture,
       };
+    });
+  });
+  app.post('/xcenter/profile/sync', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { user, session } = await current(req);
+    return hosted(async () => {
+      const identity = profileClaims.parse(await user.userInfo({ signal: requestTimeout() }));
+      const result = await syncConversationIdentity(db, session.user_id, identity);
+      if (!result) throw new Error('Unexpected issuer subject');
+      return profile(result);
     });
   });
   app.get('/xcenter/profile/photo', async (req, reply) => {

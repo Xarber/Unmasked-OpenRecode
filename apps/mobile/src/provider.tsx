@@ -92,6 +92,14 @@ export function Provider({ children }: { children: React.ReactNode }) {
     setUser(profile);
     await write('offlineProfile', profile);
   }, []);
+  const syncConversationProfile = useCallback(async () => {
+    const epoch = authEpoch.current;
+    const profile = await api<Profile>('/xcenter/profile/sync', 'POST');
+    if (epoch !== authEpoch.current) return;
+    setUser(profile);
+    await write('offlineProfile', profile);
+    void queryClient.invalidateQueries();
+  }, []);
   const flush = useCallback(async () => {
     const who = activeUser.current;
     if (!who || flushing.current) return;
@@ -194,6 +202,7 @@ export function Provider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user || !online) return;
     let active = true;
+    void syncConversationProfile().catch(() => {});
     void api<{ theme: string | null }>('/xcenter/settings/appearance')
       .then(({ theme }) => {
         if (active && theme && ['system', 'light', 'dark'].includes(theme)) {
@@ -205,7 +214,7 @@ export function Provider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [user?.id, online]);
+  }, [user?.id, online, syncConversationProfile]);
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
@@ -240,7 +249,7 @@ export function Provider({ children }: { children: React.ReactNode }) {
     const appState = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         void flush();
-        void reloadUser().catch(() => {});
+        void syncConversationProfile().catch(() => reloadUser().catch(() => {}));
       } else lock();
     });
     return () => {
@@ -249,7 +258,7 @@ export function Provider({ children }: { children: React.ReactNode }) {
       clearInterval(timer);
       appState.remove();
     };
-  }, [user?.id, flush, lock, reloadUser]);
+  }, [user?.id, flush, lock, reloadUser, syncConversationProfile]);
   useEffect(() => {
     if (Platform.OS !== 'web' || !developer) return;
     const active = () => touch();

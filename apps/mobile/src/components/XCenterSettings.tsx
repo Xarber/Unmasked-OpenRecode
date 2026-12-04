@@ -160,6 +160,12 @@ export function XCenterSettings() {
           )}
         </>
       )}
+      {issuer.data?.username && issuer.data.username !== app.user?.username && (
+        <Label muted>
+          Your conversation username has not matched X-Center ID yet. If it is already taken in
+          Unmasked, your previous username remains active.
+        </Label>
+      )}
       {xcenterWebAvailable &&
         !linked &&
         (linking ? (

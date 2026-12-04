@@ -17,6 +17,12 @@ export function registerIdentity(app: FastifyInstance, db: Db, c: Config, ctx: R
   app.patch('/users/me', async (req) => {
     const user = await uid(req),
       b = profilePatch.parse(req.body);
+    if (
+      (b.displayName !== undefined || b.username !== undefined) &&
+      (await db.query('SELECT 1 FROM xcenter_identities WHERE user_id=$1', [user])).length
+    ) {
+      fail(403, 'Manage your display name and username in X-Center ID');
+    }
     await db.query(
       'UPDATE users SET display_name=COALESCE($1,display_name),username=COALESCE($2,username),bio=COALESCE($3,bio),status=COALESCE($4,status) WHERE id=$5',
       [b.displayName ?? null, b.username ?? null, b.bio ?? null, b.status ?? null, user],
@@ -43,8 +49,8 @@ export function registerIdentity(app: FastifyInstance, db: Db, c: Config, ctx: R
     const [me] = await db.query<UserRow>('SELECT * FROM users WHERE id=$1', [user]);
     if (me!.age_band === 'minor') return [];
     const users = await db.query<UserRow>(
-      "SELECT * FROM users u WHERE discoverable=true AND verified=true AND age_band='adult' AND username LIKE $1 AND id<>$2 AND NOT EXISTS(SELECT 1 FROM blocks WHERE (user_id=$2 AND other_id=u.id) OR (user_id=u.id AND other_id=$2)) LIMIT 20",
-      [`${q.toLowerCase().replace(/[%_]/g, '')}%`, user],
+      "SELECT * FROM users u WHERE discoverable=true AND verified=true AND age_band='adult' AND starts_with(username,$1) AND id<>$2 AND NOT EXISTS(SELECT 1 FROM blocks WHERE (user_id=$2 AND other_id=u.id) OR (user_id=u.id AND other_id=$2)) LIMIT 20",
+      [q.toLowerCase(), user],
     );
     return users.map(person);
   });
@@ -97,10 +103,14 @@ export function registerIdentity(app: FastifyInstance, db: Db, c: Config, ctx: R
             invitation: z.string().max(100).optional(),
           })
           .parse(req.body);
-      const [other] = await db.query<UserRow>(
-        'SELECT * FROM users WHERE username=$1 AND verified=true',
-        [b.username.toLowerCase()],
-      );
+      const [other] = b.invitation
+        ? await db.query<UserRow>(
+            "SELECT u.* FROM users u JOIN auth_tokens t ON t.user_id=u.id WHERE t.token_hash=$1 AND t.purpose='invite' AND t.expires_at>now() AND u.verified",
+            [(await import('./security.js')).hash(b.invitation)],
+          )
+        : await db.query<UserRow>('SELECT * FROM users WHERE username=$1 AND verified=true', [
+            b.username.toLowerCase(),
+          ]);
       if (!other || other.id === user) fail(404, 'This connection is unavailable');
       await unblocked(user, other!.id);
       const [me] = await db.query<UserRow>('SELECT * FROM users WHERE id=$1', [user]);

@@ -46,3 +46,53 @@ export async function provisionXCenterAccount(db: Db, identity: UserInfo) {
     return findXCenterAccount(tx, identity.sub);
   });
 }
+
+const issuerHandle = z
+  .string()
+  .regex(/^[a-z0-9._-]{3,24}$/)
+  .refine((value) => !value.startsWith('.') && !value.endsWith('.') && !value.includes('..'));
+
+export async function syncConversationIdentity(db: Db, userId: string, identity: UserInfo) {
+  const given = [identity.given_name, identity.family_name]
+    .filter((value): value is string => typeof value === 'string' && !!value.trim())
+    .map((value) => value.trim())
+    .join(' ');
+  const displayName = z
+    .string()
+    .trim()
+    .min(1)
+    .max(254)
+    .safeParse(given || identity.name);
+  const handle = issuerHandle.safeParse(identity.preferred_username);
+  const parameters = [userId, issuer, identity.sub, displayName.success ? displayName.data : null];
+  // The stable owner is issuer + subject, never the mutable username.
+  const updateName = () =>
+    db.query<UserRow>(
+      `UPDATE users u SET display_name=COALESCE($4, u.display_name)
+     WHERE u.id=$1 AND EXISTS(SELECT 1 FROM xcenter_identities i
+       WHERE i.user_id=u.id AND i.issuer=$2 AND i.subject=$3)
+     RETURNING u.*`,
+      parameters,
+    );
+  let updated: UserRow | undefined;
+  if (handle.success) {
+    try {
+      [updated] = await db.query<UserRow>(
+        `UPDATE users u SET display_name=COALESCE($4,u.display_name),
+         username=CASE WHEN EXISTS(SELECT 1 FROM users other WHERE other.username=$5 AND other.id<>u.id)
+           THEN u.username ELSE $5 END
+         WHERE u.id=$1 AND EXISTS(SELECT 1 FROM xcenter_identities i
+           WHERE i.user_id=u.id AND i.issuer=$2 AND i.subject=$3)
+         RETURNING u.*`,
+        [...parameters, handle.data],
+      );
+    } catch (error) {
+      // Another account may have acquired the handle between the check and the update.
+      if ((error as { code?: string }).code !== '23505') throw error;
+      [updated] = await updateName();
+    }
+  } else {
+    [updated] = await updateName();
+  }
+  return updated;
+}
