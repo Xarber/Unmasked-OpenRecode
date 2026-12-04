@@ -99,3 +99,10 @@ Remote CI status is recorded below only after actual submission/observation. Loc
 - Twenty source/integration tests, TypeScript, lint and UADS structural validation passed. Fixtures covered declined consent, ciphertext persistence across an API restart, single issuer rotation under concurrent requests, and local session revocation after renewal failure. Real user consent and live token rotation have not been verified. The deployed desktop browser reached the real issuer sign-in page. Desktop and mobile-browser landing, onboarding and PWA registration passed.
 - The previous release was repackaged from its preserved source after Docker could not tag the old running image digest. Both rollback image tags and the prior static export were retained. The restricted pre-change dump passed archive inspection.
 - The daily Unmasked systemd backup timer is enabled. Its first dump restored into an isolated PostgreSQL container and reported migration 5. No data was restored over production. Off-disk backup and independent key recovery are pending.
+
+## Account Overview · 2026-12-04
+
+- Web and API build `2679a99` deployed on X-Center. Public health matched the frontend revision. The dedicated API used an incremental source layer on the existing runtime image because the backend dependency set and migrations did not change. Prior API image and web symlink target were retained for rollback.
+- In the existing signed-in browser, Settings rendered the official SDK Account Overview with the issuer profile and a successfully decoded profile photo. Manage account & data opened Sync settings. Load saved appearance returned a hosted read without writing to the account.
+- TypeScript, lint, UADS validation and 20 automated tests passed. Fixtures covered authenticated profile and image reads, anonymous rejection, and preservation of the separate conversation identity. Native rendering and device-level verification remain pending.
+- The profile and appearance records are provided by X-Center ID. The full database move remains blocked on a separate verified service credential and a transaction-preserving migration design.

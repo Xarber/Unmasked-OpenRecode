@@ -55,4 +55,4 @@ The production backup timer is enabled, and its initial dump restored successful
 
 | Order / ID | Priority | Request | Status | Evidence or next action |
 | --- | --- | --- | --- | --- |
-| 12 / UM-12 | High | Display the issuer profile in Account Overview and open sync settings from it. | Implemented | Uses SDK Account Overview and private issuer profile/photo endpoints. Run the web export and staged API update, then verify the signed-in Settings page and its modal. Full messaging data migration remains tracked by UM-09. |
+| 12 / UM-12 | High | Display the issuer profile in Account Overview and open sync settings from it. | Verified (web) | Deployed at `2679a99`. The real signed-in browser loaded the provider name, username and photo; Manage account & data opened Sync settings and loaded the hosted appearance record. Native device testing and the full storage migration remain tracked separately. |
